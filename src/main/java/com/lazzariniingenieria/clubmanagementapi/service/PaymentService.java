@@ -11,7 +11,6 @@ import com.lazzariniingenieria.clubmanagementapi.dto.VoidPaymentRequest;
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
 import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.Payment;
-import com.lazzariniingenieria.clubmanagementapi.exception.AccountNotLinkedToMemberException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicatePeriodCoveredException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InvalidDateRangeException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
@@ -50,6 +49,7 @@ public class PaymentService {
     private final MemberRepository memberRepository;
     private final PaymentMapper paymentMapper;
     private final MemberDelinquencyCalculator memberDelinquencyCalculator;
+    private final LinkedMemberResolver linkedMemberResolver;
 
     @Transactional
     public List<PaymentResponse> recordPayment(AuthenticatedUser currentUser, RecordPaymentRequest request) {
@@ -123,7 +123,7 @@ public class PaymentService {
     }
 
     public OwnPaymentsResponse getOwnPayments(AuthenticatedUser currentUser) {
-        Long memberId = linkedMemberIdOrThrow(currentUser);
+        Long memberId = linkedMemberResolver.linkedMemberIdOf(currentUser);
         Member member = findMemberOrThrow(currentUser.clubId(), memberId);
         List<Payment> payments = paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(memberId);
         LocalDate lastPeriodCovered = payments.isEmpty() ? null : payments.getFirst().getPeriodCovered();
@@ -139,14 +139,6 @@ public class PaymentService {
         }
 
         return memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
-    }
-
-    private Long linkedMemberIdOrThrow(AuthenticatedUser currentUser) {
-        if (currentUser.memberId() == null) {
-            throw new AccountNotLinkedToMemberException(currentUser.userAccountId());
-        }
-
-        return currentUser.memberId();
     }
 
     private List<Payment> recordPaymentsForMember(AuthenticatedUser currentUser, RecordPaymentRequest request) {

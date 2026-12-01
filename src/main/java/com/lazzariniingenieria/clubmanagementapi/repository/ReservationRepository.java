@@ -5,6 +5,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.ReservationStatus;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
@@ -19,6 +20,10 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
 
     List<Reservation> findByCourtIdAndStatusAndDateBetweenOrderByDateAscStartTimeAsc(Long courtId, ReservationStatus status,
             LocalDate from, LocalDate to);
+
+    Optional<Reservation> findByIdAndMemberId(Long id, Long memberId);
+
+    List<Reservation> findByMemberIdAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(Long memberId, LocalDate date);
 
     List<Reservation> findByMemberIdAndStatusAndDateGreaterThanEqual(Long memberId, ReservationStatus status, LocalDate date);
 
