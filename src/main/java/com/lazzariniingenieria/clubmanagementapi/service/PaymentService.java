@@ -127,10 +127,18 @@ public class PaymentService {
         Member member = findMemberOrThrow(currentUser.clubId(), memberId);
         List<Payment> payments = paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(memberId);
         LocalDate lastPeriodCovered = payments.isEmpty() ? null : payments.getFirst().getPeriodCovered();
-        long daysOverdue = memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
+        long daysOverdue = ownDaysOverdue(member, lastPeriodCovered);
         List<OwnPaymentResponse> ownPayments = paymentMapper.toOwnPaymentResponseList(payments);
 
         return new OwnPaymentsResponse(lastPeriodCovered, daysOverdue, ownPayments);
+    }
+
+    private long ownDaysOverdue(Member member, LocalDate lastPeriodCovered) {
+        if (member.getStatus() != MemberStatus.ACTIVE) {
+            return 0;
+        }
+
+        return memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
     }
 
     private Long linkedMemberIdOrThrow(AuthenticatedUser currentUser) {

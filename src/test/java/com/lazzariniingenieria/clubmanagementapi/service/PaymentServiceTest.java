@@ -578,21 +578,18 @@ class PaymentServiceTest {
 
     @Test
     void shouldComputeOwnDaysOverdueFromTheMostRecentPeriodCovered() {
-        LocalDate today = LocalDate.now();
-        LocalDate lastPeriod = today.minusMonths(2).withDayOfMonth(1);
-        long expectedDaysOverdue = ChronoUnit.DAYS.between(lastPeriod.plusMonths(1), today);
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, lastPeriod), payment(MEMBER_ID, lastPeriod.minusMonths(1)));
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")), payment(MEMBER_ID, LocalDate.parse("2026-08-01")));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
-        assertThat(response.daysOverdue()).isEqualTo(expectedDaysOverdue);
+        assertThat(response.daysOverdue()).isEqualTo(39);
     }
 
     @Test
     void shouldReportNoOwnDaysOverdueWhenTheCurrentMonthIsPaid() {
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, LocalDate.now().withDayOfMonth(1)));
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
@@ -601,13 +598,24 @@ class PaymentServiceTest {
 
     @Test
     void shouldComputeOwnDaysOverdueFromJoinedAtWhenTheMemberNeverPaid() {
-        long expectedDaysOverdue = ChronoUnit.DAYS.between(LocalDate.parse("2026-01-01"), LocalDate.now());
         stubLinkedMember();
         stubOwnPayments();
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
-        assertThat(response.daysOverdue()).isEqualTo(expectedDaysOverdue);
+        assertThat(response.daysOverdue()).isEqualTo(312);
+    }
+
+    @Test
+    void shouldReportNoOwnDaysOverdueWhenTheMemberIsInactive() {
+        Member inactiveMember = member(MEMBER_ID, null);
+        inactiveMember.setStatus(MemberStatus.INACTIVE);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(inactiveMember));
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.daysOverdue()).isZero();
     }
 
     @Test
