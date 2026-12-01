@@ -13,11 +13,14 @@ import com.lazzariniingenieria.clubmanagementapi.dto.CreateAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.PromoteMemberToAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.ResetAdminPasswordRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateAdminRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.Member;
+import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserAccount;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InactiveAdminCannotBeLinkedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
@@ -370,15 +373,37 @@ class AdminServiceTest {
 
     @Test
     void shouldTurnALinkedAdminIntoAMemberAccountWhenDeactivatingIt() {
-        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
-        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
-                .thenReturn(Optional.of(existingAdmin));
-        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+        stubLinkedAdminForDeactivation(MemberStatus.ACTIVE);
 
         AdminResponse response = adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
 
         assertThat(response.role()).isEqualTo(UserRole.MEMBER);
         assertThat(response.active()).isTrue();
+    }
+
+    @Test
+    void shouldLeaveTheMemberAccountInactiveWhenDeactivatingALinkedAdminWhoseMemberIsInactive() {
+        stubLinkedAdminForDeactivation(MemberStatus.INACTIVE);
+
+        AdminResponse response = adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
+
+        assertThat(response.role()).isEqualTo(UserRole.MEMBER);
+        assertThat(response.active()).isFalse();
+    }
+
+    @Test
+    void shouldRejectPromotingAMemberWhoseAccountIsInactive() {
+        UserAccount memberAccount = stubPromotableMemberAccountWithoutSave();
+        memberAccount.setActive(false);
+        PromoteMemberToAdminRequest request = new PromoteMemberToAdminRequest(LINKED_MEMBER_ID);
+
+        assertThatThrownBy(() -> adminService.promoteMember(CURRENT_USER, request))
+                .isInstanceOf(InvalidMemberAccountException.class)
+                .hasMessage("member 5 is inactive: reactivate it before promoting it to admin");
+
+        assertThat(memberAccount.getRole()).isEqualTo(UserRole.MEMBER);
+        verify(userAccountRepository, never()).save(any());
+        verifyNoInteractions(refreshTokenService);
     }
 
     @Test
@@ -473,14 +498,29 @@ class AdminServiceTest {
     }
 
     private UserAccount stubPromotableMemberAccount() {
+        UserAccount memberAccount = stubPromotableMemberAccountWithoutSave();
+        when(userAccountRepository.save(memberAccount)).thenReturn(memberAccount);
+
+        return memberAccount;
+    }
+
+    private UserAccount stubPromotableMemberAccountWithoutSave() {
         UserAccount memberAccount = adminUser(PREVIOUS_ACTOR_ID);
         memberAccount.setRole(UserRole.MEMBER);
         when(memberRepository.existsByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(true);
         when(userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(LINKED_MEMBER_ID, CLUB_ID, UserRole.MEMBER))
                 .thenReturn(Optional.of(memberAccount));
-        when(userAccountRepository.save(memberAccount)).thenReturn(memberAccount);
 
         return memberAccount;
+    }
+
+    private void stubLinkedAdminForDeactivation(MemberStatus memberStatus) {
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        Member linkedMember = Member.builder().id(LINKED_MEMBER_ID).clubId(CLUB_ID).status(memberStatus).build();
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
+        when(memberRepository.findByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(linkedMember));
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
     }
 
     private UserAccount unlinkedAdminUser(Long actorId) {

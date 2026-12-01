@@ -24,6 +24,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InactiveAdminCannotBeLinkedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
@@ -372,6 +373,21 @@ class AdminControllerTest {
                 .andExpect(jsonPath("$.details", hasItem("memberId: memberId is required")));
 
         verify(adminService, never()).promoteMember(any(), any());
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenPromotingAnInactiveMember() throws Exception {
+        String requestBody = readFixture("promote-member-request-valid.json");
+        String expectedMessage = "member 34 is inactive: reactivate it before promoting it to admin";
+        when(adminService.promoteMember(any(AuthenticatedUser.class), any(PromoteMemberToAdminRequest.class)))
+                .thenThrow(new InvalidMemberAccountException(expectedMessage));
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is(expectedMessage)));
     }
 
     @Test

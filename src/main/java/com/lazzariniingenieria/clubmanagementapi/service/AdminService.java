@@ -5,11 +5,14 @@ import com.lazzariniingenieria.clubmanagementapi.dto.CreateAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.PromoteMemberToAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.ResetAdminPasswordRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateAdminRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.Member;
+import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserAccount;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InactiveAdminCannotBeLinkedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
@@ -19,6 +22,7 @@ import com.lazzariniingenieria.clubmanagementapi.repository.UserAccountRepositor
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -151,6 +155,7 @@ public class AdminService {
         Long memberId = request.memberId();
         validateMemberBelongsToClub(clubId, memberId);
         UserAccount account = findMemberAccountForUpdateOrThrow(clubId, memberId);
+        validateAccountIsActive(account);
         account.setRole(UserRole.ADMIN);
         account.setSessionsRevokedAt(Instant.now());
         markUpdated(account, currentUser.userAccountId());
@@ -170,14 +175,28 @@ public class AdminService {
         }
     }
 
+    private void validateAccountIsActive(UserAccount account) {
+        if (!account.isActive()) {
+            Long memberId = account.getMemberId();
+            throw new InvalidMemberAccountException("member " + memberId + " is inactive: reactivate it before promoting it to admin");
+        }
+    }
+
     private void removeAdminAccess(UserAccount admin) {
         if (admin.getMemberId() != null) {
             admin.setRole(UserRole.MEMBER);
+            admin.setActive(isActiveMember(admin.getClubId(), admin.getMemberId()));
 
             return;
         }
 
         admin.setActive(false);
+    }
+
+    private boolean isActiveMember(Long clubId, Long memberId) {
+        Optional<Member> member = memberRepository.findByIdAndClubId(memberId, clubId);
+
+        return member.isPresent() && member.get().getStatus() == MemberStatus.ACTIVE;
     }
 
     private void validateMemberBelongsToClub(Long clubId, Long memberId) {
