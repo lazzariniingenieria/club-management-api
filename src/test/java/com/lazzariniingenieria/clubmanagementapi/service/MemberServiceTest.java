@@ -25,8 +25,10 @@ import com.lazzariniingenieria.clubmanagementapi.mapper.MemberMapperImpl;
 import com.lazzariniingenieria.clubmanagementapi.repository.FamilyGroupRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +49,8 @@ class MemberServiceTest {
     private static final String DNI = "30111222";
     private static final Instant CREATED_AT = Instant.parse("2026-01-01T00:00:00Z");
     private static final LocalDate JOINED_AT = LocalDate.parse("2026-01-01");
+    private static final Instant LAST_NIGHT_OF_THE_MONTH_IN_THE_CLUB = Instant.parse("2026-11-01T01:30:00Z");
+    private static final Clock CLUB_CLOCK = Clock.fixed(LAST_NIGHT_OF_THE_MONTH_IN_THE_CLUB, ZoneId.of("America/Argentina/Buenos_Aires"));
     private static final AuthenticatedUser CURRENT_USER = new AuthenticatedUser(ACTING_USER_ID, CLUB_ID, UserRole.ADMIN, null);
 
     @Mock
@@ -71,7 +75,7 @@ class MemberServiceTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, memberMapper, familyGroupRepository, reservationService, recurringSlotService,
-                memberAccountService);
+                memberAccountService, CLUB_CLOCK);
     }
 
     @Test
@@ -101,6 +105,18 @@ class MemberServiceTest {
         assertThat(response.createdByUserId()).isEqualTo(ACTING_USER_ID);
         assertThat(response.updatedByUserId()).isEqualTo(ACTING_USER_ID);
         assertThat(response.updatedAt()).isEqualTo(CREATED_AT);
+    }
+
+    @Test
+    void shouldSetJoinedAtToTheDayOnTheClubCalendarAndNotOnTheServerOne() {
+        CreateMemberRequest request = new CreateMemberRequest("Marcos", "Gomez", null, null, null, null);
+        when(memberRepository.save(any(Member.class))).thenReturn(member());
+
+        memberService.createMember(CURRENT_USER, request);
+
+        ArgumentCaptor<Member> savedMemberCaptor = ArgumentCaptor.forClass(Member.class);
+        verify(memberRepository).save(savedMemberCaptor.capture());
+        assertThat(savedMemberCaptor.getValue().getJoinedAt()).isEqualTo(LocalDate.parse("2026-10-31"));
     }
 
     @Test

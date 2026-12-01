@@ -13,6 +13,7 @@ import com.lazzariniingenieria.clubmanagementapi.mapper.MemberMapper;
 import com.lazzariniingenieria.clubmanagementapi.repository.FamilyGroupRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -32,6 +33,7 @@ public class MemberService {
     private final ReservationService reservationService;
     private final RecurringSlotService recurringSlotService;
     private final MemberAccountService memberAccountService;
+    private final Clock clubClock;
 
     public MemberResponse createMember(AuthenticatedUser currentUser, CreateMemberRequest request) {
         Long clubId = currentUser.clubId();
@@ -57,7 +59,7 @@ public class MemberService {
                 .phone(request.phone())
                 .email(request.email())
                 .familyGroupId(request.familyGroupId())
-                .joinedAt(LocalDate.now())
+                .joinedAt(LocalDate.now(clubClock))
                 .status(MemberStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)
