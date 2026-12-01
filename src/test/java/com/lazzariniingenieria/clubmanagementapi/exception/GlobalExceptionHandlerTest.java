@@ -206,6 +206,19 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void shouldReturnConflictWithExceptionMessageWhenTheMemberAccountMustBePromoted() {
+        MemberAccountMustBePromotedException exception = new MemberAccountMustBePromotedException(34L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleMemberAccountMustBePromoted(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.status()).isEqualTo(409);
+        assertThat(body.message()).isEqualTo("member 34 already has a member account: promote it to admin instead of creating a new one");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
     void shouldReturnNotFoundWithExceptionMessageWhenFamilyGroupDoesNotExist() {
         FamilyGroupNotFoundException exception = new FamilyGroupNotFoundException(42L);
 

@@ -26,6 +26,8 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
 
     boolean existsByMemberIdAndClubId(Long memberId, Long clubId);
 
+    boolean existsByMemberIdAndClubIdAndRole(Long memberId, Long clubId, UserRole role);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from UserAccount u where u.memberId = :memberId and u.clubId = :clubId and u.role = :role")
     Optional<UserAccount> findByMemberIdAndClubIdAndRoleForUpdate(@Param("memberId") Long memberId, @Param("clubId") Long clubId,

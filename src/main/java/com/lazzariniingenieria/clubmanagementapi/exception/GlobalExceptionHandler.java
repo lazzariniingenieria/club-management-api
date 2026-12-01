@@ -80,7 +80,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(InvalidMemberAccountException.class)
     public ResponseEntity<ApiErrorDto> handleInvalidMemberAccount(InvalidMemberAccountException exception) {
-        log.warn("Rejected member account creation: {}", exception.getMessage());
+        log.warn("Rejected member account operation: {}", exception.getMessage());
 
         return buildResponse(HttpStatus.BAD_REQUEST, exception.getMessage(), List.of());
     }
@@ -88,6 +88,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MemberAlreadyHasAccountException.class)
     public ResponseEntity<ApiErrorDto> handleMemberAlreadyHasAccount(MemberAlreadyHasAccountException exception) {
         log.warn("Rejected member account creation for a member that already has one: {}", exception.getMessage());
+
+        return buildResponse(HttpStatus.CONFLICT, exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(MemberAccountMustBePromotedException.class)
+    public ResponseEntity<ApiErrorDto> handleMemberAccountMustBePromoted(MemberAccountMustBePromotedException exception) {
+        log.warn("Rejected admin creation for a member that already has a member account: {}", exception.getMessage());
 
         return buildResponse(HttpStatus.CONFLICT, exception.getMessage(), List.of());
     }

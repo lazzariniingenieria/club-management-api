@@ -3,6 +3,7 @@ package com.lazzariniingenieria.clubmanagementapi.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -60,13 +61,17 @@ class MemberServiceTest {
     @Mock
     private RecurringSlotService recurringSlotService;
 
+    @Mock
+    private MemberAccountService memberAccountService;
+
     private final MemberMapper memberMapper = new MemberMapperImpl();
 
     private MemberService memberService;
 
     @BeforeEach
     void setUp() {
-        memberService = new MemberService(memberRepository, memberMapper, familyGroupRepository, reservationService, recurringSlotService);
+        memberService = new MemberService(memberRepository, memberMapper, familyGroupRepository, reservationService, recurringSlotService,
+                memberAccountService);
     }
 
     @Test
@@ -357,6 +362,55 @@ class MemberServiceTest {
     }
 
     @Test
+    void shouldSyncTheAccountDniWhenUpdatingTheMember() {
+        Member existingMember = member();
+        UpdateMemberRequest request = new UpdateMemberRequest("Marcos", "Gomez", "30999888", null, null);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.save(existingMember)).thenReturn(existingMember);
+
+        memberService.updateMember(CURRENT_USER, MEMBER_ID, request);
+
+        verify(memberAccountService).syncMemberAccountDni(CURRENT_USER, MEMBER_ID, "30999888");
+    }
+
+    @Test
+    void shouldSyncANullAccountDniWhenUpdatingTheMemberWithABlankDni() {
+        Member existingMember = member();
+        UpdateMemberRequest request = new UpdateMemberRequest("Marcos", "Gomez", " ", null, null);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.save(existingMember)).thenReturn(existingMember);
+
+        memberService.updateMember(CURRENT_USER, MEMBER_ID, request);
+
+        verify(memberAccountService).syncMemberAccountDni(CURRENT_USER, MEMBER_ID, null);
+    }
+
+    @Test
+    void shouldNotUpdateTheMemberWhenItsAccountRejectsTheNewDni() {
+        Member existingMember = member();
+        UpdateMemberRequest request = new UpdateMemberRequest("Marcos", "Gomez", "30999888", null, null);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        doThrow(new DuplicateDniException("30999888")).when(memberAccountService).syncMemberAccountDni(CURRENT_USER, MEMBER_ID, "30999888");
+
+        assertThatThrownBy(() -> memberService.updateMember(CURRENT_USER, MEMBER_ID, request)).isInstanceOf(DuplicateDniException.class);
+
+        assertThat(existingMember.getDni()).isEqualTo(DNI);
+        verify(memberRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldNotTouchTheAccountWhenTheNewDniIsTakenByAnotherMember() {
+        Member existingMember = member();
+        UpdateMemberRequest request = new UpdateMemberRequest("Marcos", "Gomez", "30999888", null, null);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.existsByClubIdAndDniAndIdNot(CLUB_ID, "30999888", MEMBER_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> memberService.updateMember(CURRENT_USER, MEMBER_ID, request)).isInstanceOf(DuplicateDniException.class);
+
+        verifyNoInteractions(memberAccountService);
+    }
+
+    @Test
     void shouldDeactivateMemberWhenFound() {
         Member existingMember = member(PREVIOUS_ACTOR_ID);
         when(memberRepository.findByIdAndClubIdForUpdate(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
@@ -377,7 +431,18 @@ class MemberServiceTest {
 
         assertThatThrownBy(() -> memberService.deactivateMember(CURRENT_USER, MEMBER_ID)).isInstanceOf(MemberNotFoundException.class);
 
-        verifyNoInteractions(reservationService, recurringSlotService);
+        verifyNoInteractions(reservationService, recurringSlotService, memberAccountService);
+    }
+
+    @Test
+    void shouldDeactivateTheMemberAccountWhenDeactivatingTheMember() {
+        Member existingMember = member(PREVIOUS_ACTOR_ID);
+        when(memberRepository.findByIdAndClubIdForUpdate(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.save(existingMember)).thenReturn(existingMember);
+
+        memberService.deactivateMember(CURRENT_USER, MEMBER_ID);
+
+        verify(memberAccountService).deactivateMemberAccount(CURRENT_USER, MEMBER_ID);
     }
 
     @Test
@@ -437,6 +502,20 @@ class MemberServiceTest {
 
         assertThatThrownBy(() -> memberService.reactivateMember(CURRENT_USER, MEMBER_ID))
                 .isInstanceOf(MemberNotFoundException.class);
+
+        verifyNoInteractions(memberAccountService);
+    }
+
+    @Test
+    void shouldReactivateTheMemberAccountWhenReactivatingTheMember() {
+        Member existingMember = member(PREVIOUS_ACTOR_ID);
+        existingMember.setStatus(MemberStatus.INACTIVE);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.save(existingMember)).thenReturn(existingMember);
+
+        memberService.reactivateMember(CURRENT_USER, MEMBER_ID);
+
+        verify(memberAccountService).reactivateMemberAccount(CURRENT_USER, MEMBER_ID);
     }
 
     @Test

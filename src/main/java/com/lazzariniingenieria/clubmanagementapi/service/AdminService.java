@@ -8,6 +8,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.UserAccount;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.AdminMapper;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
@@ -34,6 +35,7 @@ public class AdminService {
 
     public AdminResponse createAdmin(AuthenticatedUser currentUser, CreateAdminRequest request) {
         Long clubId = currentUser.clubId();
+        validateMemberHasNoMemberAccount(clubId, request.memberId());
         boolean dniInUse = userAccountRepository.existsByClubIdAndDni(clubId, request.dni());
 
         if (dniInUse) {
@@ -147,6 +149,18 @@ public class AdminService {
 
         if (!memberExists) {
             throw new MemberNotFoundException(memberId);
+        }
+    }
+
+    private void validateMemberHasNoMemberAccount(Long clubId, Long memberId) {
+        if (memberId == null) {
+            return;
+        }
+
+        boolean memberHasMemberAccount = userAccountRepository.existsByMemberIdAndClubIdAndRole(memberId, clubId, UserRole.MEMBER);
+
+        if (memberHasMemberAccount) {
+            throw new MemberAccountMustBePromotedException(memberId);
         }
     }
 

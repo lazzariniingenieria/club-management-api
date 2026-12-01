@@ -22,6 +22,7 @@ import com.lazzariniingenieria.clubmanagementapi.dto.UpdateAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
 import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
@@ -89,6 +90,21 @@ class AdminControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void shouldReturnConflictWhenCreatingAnAdminForAMemberThatHasAMemberAccount() throws Exception {
+        String requestBody = readFixture("create-admin-request-valid.json");
+        String expectedMessage = "member 5 already has a member account: promote it to admin instead of creating a new one";
+        when(adminService.createAdmin(any(AuthenticatedUser.class), any(CreateAdminRequest.class)))
+                .thenThrow(new MemberAccountMustBePromotedException(5L));
+
+        mockMvc.perform(post("/api/admins")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", is(expectedMessage)));
     }
 
     @Test

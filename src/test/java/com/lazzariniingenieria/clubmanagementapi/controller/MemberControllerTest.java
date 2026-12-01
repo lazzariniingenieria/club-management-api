@@ -19,6 +19,7 @@ import com.lazzariniingenieria.clubmanagementapi.dto.UpdateMemberRequest;
 import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateMemberNameException;
 import com.lazzariniingenieria.clubmanagementapi.exception.FamilyGroupNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
@@ -254,6 +255,20 @@ class MemberControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenRemovingTheDniOfAMemberWithAnAppAccount() throws Exception {
+        String requestBody = readFixture("update-member-request-without-dni.json");
+        when(memberService.updateMember(any(AuthenticatedUser.class), eq(MEMBER_ID), any(UpdateMemberRequest.class)))
+                .thenThrow(new InvalidMemberAccountException("member 10 has an app account, so its dni cannot be removed"));
+
+        mockMvc.perform(patch("/api/members/{memberId}", MEMBER_ID)
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is("member 10 has an app account, so its dni cannot be removed")));
     }
 
     @Test

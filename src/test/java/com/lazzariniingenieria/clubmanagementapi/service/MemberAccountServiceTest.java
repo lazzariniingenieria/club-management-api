@@ -49,6 +49,7 @@ class MemberAccountServiceTest {
     private static final Long ACTING_USER_ID = 12L;
     private static final Long PREVIOUS_ACTOR_ID = 99L;
     private static final String DNI = "30111222";
+    private static final String NEW_DNI = "30111223";
     private static final String RAW_PASSWORD = "s3cr3t123";
     private static final String HASHED_PASSWORD = "hashed-password";
     private static final String NEW_RAW_PASSWORD = "n3wS3cr3t";
@@ -371,6 +372,123 @@ class MemberAccountServiceTest {
         memberAccountService.resetPassword(CURRENT_USER, MEMBER_ID, RESET_REQUEST);
 
         verifyNoInteractions(clubRepository);
+    }
+
+    @Test
+    void shouldReplaceTheAccountDniWhenTheMemberDniChanges() {
+        UserAccount existingAccount = stubLockedMemberAccount();
+        when(userAccountRepository.existsByClubIdAndDniAndIdNot(CLUB_ID, NEW_DNI, ACCOUNT_ID)).thenReturn(false);
+
+        memberAccountService.syncMemberAccountDni(CURRENT_USER, MEMBER_ID, NEW_DNI);
+
+        assertThat(capturedSavedAccount().getDni()).isEqualTo(NEW_DNI);
+        assertThat(existingAccount.getUpdatedByUserId()).isEqualTo(ACTING_USER_ID);
+    }
+
+    @Test
+    void shouldNotTouchTheAccountWhenTheMemberDniIsUnchanged() {
+        stubLockedMemberAccount();
+
+        memberAccountService.syncMemberAccountDni(CURRENT_USER, MEMBER_ID, DNI);
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldNotSyncTheDniWhenTheMemberHasNoMemberAccount() {
+        stubNoLockedMemberAccount();
+
+        memberAccountService.syncMemberAccountDni(CURRENT_USER, MEMBER_ID, NEW_DNI);
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldRejectTheMemberDniChangeWhenAnotherAccountOfTheClubUsesIt() {
+        stubLockedMemberAccount();
+        when(userAccountRepository.existsByClubIdAndDniAndIdNot(CLUB_ID, NEW_DNI, ACCOUNT_ID)).thenReturn(true);
+
+        assertThatThrownBy(() -> memberAccountService.syncMemberAccountDni(CURRENT_USER, MEMBER_ID, NEW_DNI))
+                .isInstanceOf(DuplicateDniException.class);
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldRejectRemovingTheDniOfAMemberWithAnAccount() {
+        stubLockedMemberAccount();
+
+        assertThatThrownBy(() -> memberAccountService.syncMemberAccountDni(CURRENT_USER, MEMBER_ID, null))
+                .isInstanceOf(InvalidMemberAccountException.class)
+                .hasMessage("member 34 has an app account, so its dni cannot be removed");
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldDeactivateTheMemberAccount() {
+        stubLockedMemberAccount();
+
+        memberAccountService.deactivateMemberAccount(CURRENT_USER, MEMBER_ID);
+
+        UserAccount savedAccount = capturedSavedAccount();
+        assertThat(savedAccount.isActive()).isFalse();
+        assertThat(savedAccount.getUpdatedByUserId()).isEqualTo(ACTING_USER_ID);
+    }
+
+    @Test
+    void shouldCutTheSessionsOfTheMemberAccountWhenDeactivatingIt() {
+        Instant beforeDeactivation = Instant.now();
+        UserAccount existingAccount = stubLockedMemberAccount();
+
+        memberAccountService.deactivateMemberAccount(CURRENT_USER, MEMBER_ID);
+
+        assertThat(existingAccount.getSessionsRevokedAt()).isBetween(beforeDeactivation, Instant.now());
+        verify(refreshTokenService).revokeActiveTokens(ACCOUNT_ID);
+    }
+
+    @Test
+    void shouldNotDeactivateAnythingWhenTheMemberHasNoMemberAccount() {
+        stubNoLockedMemberAccount();
+
+        memberAccountService.deactivateMemberAccount(CURRENT_USER, MEMBER_ID);
+
+        verify(userAccountRepository, never()).save(any());
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void shouldReactivateTheMemberAccount() {
+        UserAccount existingAccount = stubLockedMemberAccount();
+        existingAccount.setActive(false);
+
+        memberAccountService.reactivateMemberAccount(CURRENT_USER, MEMBER_ID);
+
+        UserAccount savedAccount = capturedSavedAccount();
+        assertThat(savedAccount.isActive()).isTrue();
+        assertThat(savedAccount.getUpdatedByUserId()).isEqualTo(ACTING_USER_ID);
+    }
+
+    @Test
+    void shouldNotReactivateAnythingWhenTheMemberHasNoMemberAccount() {
+        stubNoLockedMemberAccount();
+
+        memberAccountService.reactivateMemberAccount(CURRENT_USER, MEMBER_ID);
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    private UserAccount stubLockedMemberAccount() {
+        UserAccount existingAccount = account(UserRole.MEMBER);
+        when(userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(MEMBER_ID, CLUB_ID, UserRole.MEMBER))
+                .thenReturn(Optional.of(existingAccount));
+
+        return existingAccount;
+    }
+
+    private void stubNoLockedMemberAccount() {
+        when(userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(MEMBER_ID, CLUB_ID, UserRole.MEMBER))
+                .thenReturn(Optional.empty());
     }
 
     private void stubCreatableMember(Member member) {

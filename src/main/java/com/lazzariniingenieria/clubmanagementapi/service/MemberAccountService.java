@@ -83,6 +83,74 @@ public class MemberAccountService {
         return memberAccountMapper.toResponse(savedAccount);
     }
 
+    @Transactional
+    public void syncMemberAccountDni(AuthenticatedUser currentUser, Long memberId, String newDni) {
+        Optional<UserAccount> lockedAccount = findMemberAccountForUpdate(currentUser.clubId(), memberId);
+        boolean nothingToSync = lockedAccount.isEmpty() || lockedAccount.get().getDni().equals(newDni);
+
+        if (nothingToSync) {
+            return;
+        }
+
+        UserAccount account = lockedAccount.get();
+        validateNewAccountDni(account, newDni);
+        account.setDni(newDni);
+        markUpdated(account, currentUser.userAccountId());
+
+        userAccountRepository.save(account);
+        log.info("Synced dni of member account userAccountId={} with memberId={} in clubId={}", account.getId(), memberId,
+                currentUser.clubId());
+    }
+
+    @Transactional
+    public void deactivateMemberAccount(AuthenticatedUser currentUser, Long memberId) {
+        Optional<UserAccount> lockedAccount = findMemberAccountForUpdate(currentUser.clubId(), memberId);
+
+        if (lockedAccount.isEmpty()) {
+            return;
+        }
+
+        UserAccount account = lockedAccount.get();
+        account.setActive(false);
+        account.setSessionsRevokedAt(Instant.now());
+        markUpdated(account, currentUser.userAccountId());
+
+        userAccountRepository.save(account);
+        refreshTokenService.revokeActiveTokens(account.getId());
+        log.info("Deactivated member account userAccountId={} of memberId={} in clubId={}", account.getId(), memberId,
+                currentUser.clubId());
+    }
+
+    @Transactional
+    public void reactivateMemberAccount(AuthenticatedUser currentUser, Long memberId) {
+        Optional<UserAccount> lockedAccount = findMemberAccountForUpdate(currentUser.clubId(), memberId);
+
+        if (lockedAccount.isEmpty()) {
+            return;
+        }
+
+        UserAccount account = lockedAccount.get();
+        account.setActive(true);
+        markUpdated(account, currentUser.userAccountId());
+
+        userAccountRepository.save(account);
+        log.info("Reactivated member account userAccountId={} of memberId={} in clubId={}", account.getId(), memberId,
+                currentUser.clubId());
+    }
+
+    private void validateNewAccountDni(UserAccount account, String newDni) {
+        if (newDni == null) {
+            Long memberId = account.getMemberId();
+            throw new InvalidMemberAccountException("member " + memberId + " has an app account, so its dni cannot be removed");
+        }
+
+        boolean dniInUse = userAccountRepository.existsByClubIdAndDniAndIdNot(account.getClubId(), newDni, account.getId());
+
+        if (dniInUse) {
+            throw new DuplicateDniException(newDni);
+        }
+    }
+
     private void validateMemberAppEnabled(Long clubId) {
         Club club = clubRepository.findById(clubId).orElseThrow(() -> new ClubNotFoundException(clubId));
 
@@ -145,8 +213,10 @@ public class MemberAccountService {
     }
 
     private UserAccount findMemberAccountForUpdateOrThrow(Long clubId, Long memberId) {
-        return userAccountRepository
-                .findByMemberIdAndClubIdAndRoleForUpdate(memberId, clubId, UserRole.MEMBER)
-                .orElseThrow(() -> new MemberAccountNotFoundException(memberId));
+        return findMemberAccountForUpdate(clubId, memberId).orElseThrow(() -> new MemberAccountNotFoundException(memberId));
+    }
+
+    private Optional<UserAccount> findMemberAccountForUpdate(Long clubId, Long memberId) {
+        return userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(memberId, clubId, UserRole.MEMBER);
     }
 }
