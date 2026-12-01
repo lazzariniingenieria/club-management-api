@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.MemberDelinquencyResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentsResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.PaymentResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.PaymentSearchRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.RecordPaymentBatchRequest;
@@ -20,6 +22,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.Payment;
 import com.lazzariniingenieria.clubmanagementapi.entity.PaymentMethod;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
+import com.lazzariniingenieria.clubmanagementapi.exception.AccountNotLinkedToMemberException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicatePeriodCoveredException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InvalidDateRangeException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
@@ -35,9 +38,10 @@ import com.lazzariniingenieria.clubmanagementapi.repository.PaymentRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentSearchSpecification;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,8 +61,12 @@ class PaymentServiceTest {
     private static final Long ACTING_USER_ID = 5L;
     private static final Long OTHER_USER_ID = 6L;
     private static final Long PAYMENT_ID = 100L;
+    private static final Instant NOW = Instant.parse("2026-11-09T23:30:00Z");
+    private static final Clock CLUB_CLOCK = Clock.fixed(NOW, ZoneId.of("America/Argentina/Buenos_Aires"));
     private static final BigDecimal AMOUNT = new BigDecimal("15000.00");
     private static final AuthenticatedUser CURRENT_USER = new AuthenticatedUser(ACTING_USER_ID, CLUB_ID, UserRole.ADMIN, null);
+    private static final AuthenticatedUser MEMBER_USER = new AuthenticatedUser(OTHER_USER_ID, CLUB_ID, UserRole.MEMBER, MEMBER_ID);
+    private static final AuthenticatedUser SUPER_ADMIN_USER = new AuthenticatedUser(1L, CLUB_ID, UserRole.SUPER_ADMIN, null);
 
     @Mock
     private PaymentRepository paymentRepository;
@@ -72,7 +80,8 @@ class PaymentServiceTest {
 
     @BeforeEach
     void setUp() {
-        paymentService = new PaymentService(paymentRepository, memberRepository, paymentMapper);
+        MemberDelinquencyCalculator memberDelinquencyCalculator = new MemberDelinquencyCalculator(paymentRepository, CLUB_CLOCK);
+        paymentService = new PaymentService(paymentRepository, memberRepository, paymentMapper, memberDelinquencyCalculator);
     }
 
     @Test
@@ -450,17 +459,17 @@ class PaymentServiceTest {
 
     @Test
     void shouldSortMemberDelinquencyByDaysOverdueDescending() {
-        LocalDate today = LocalDate.now();
         stubActiveMembers(member(MEMBER_ID, null), member(OTHER_MEMBER_ID, null));
         when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(
-                lastPaidPeriod(MEMBER_ID, today.withDayOfMonth(1)),
-                lastPaidPeriod(OTHER_MEMBER_ID, today.minusMonths(3).withDayOfMonth(1))));
+                lastPaidPeriod(MEMBER_ID, LocalDate.parse("2026-11-01")),
+                lastPaidPeriod(OTHER_MEMBER_ID, LocalDate.parse("2026-08-01"))));
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
         assertThat(report).hasSize(2);
         assertThat(report.get(0).memberId()).isEqualTo(OTHER_MEMBER_ID);
-        assertThat(report.get(0).daysOverdue()).isGreaterThan(report.get(1).daysOverdue());
+        assertThat(report.get(0).daysOverdue()).isEqualTo(69);
+        assertThat(report.get(1).daysOverdue()).isZero();
     }
 
     @Test
@@ -486,37 +495,32 @@ class PaymentServiceTest {
 
     @Test
     void shouldComputeDaysOverdueFromLastPaidPeriodWhenMemberHasPayments() {
-        LocalDate today = LocalDate.now();
-        LocalDate lastPeriod = today.minusMonths(2).withDayOfMonth(1);
-        long expectedDaysOverdue = ChronoUnit.DAYS.between(lastPeriod.plusMonths(1), today);
+        LocalDate lastPeriod = LocalDate.parse("2026-09-01");
         stubActiveMembers(member(MEMBER_ID, null));
         when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(lastPaidPeriod(MEMBER_ID, lastPeriod)));
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
         assertThat(report.get(0).lastPeriodCovered()).isEqualTo(lastPeriod);
-        assertThat(report.get(0).daysOverdue()).isEqualTo(expectedDaysOverdue);
+        assertThat(report.get(0).daysOverdue()).isEqualTo(39);
     }
 
     @Test
     void shouldComputeDaysOverdueFromJoinedAtWhenMemberNeverPaid() {
-        LocalDate today = LocalDate.now();
-        LocalDate joinedAt = today.minusMonths(4).withDayOfMonth(15);
-        long expectedDaysOverdue = ChronoUnit.DAYS.between(joinedAt.withDayOfMonth(1), today);
         Member neverPaidMember = member(MEMBER_ID, null);
-        neverPaidMember.setJoinedAt(joinedAt);
+        neverPaidMember.setJoinedAt(LocalDate.parse("2026-07-15"));
         stubActiveMembers(neverPaidMember);
         when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of());
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
         assertThat(report.get(0).lastPeriodCovered()).isNull();
-        assertThat(report.get(0).daysOverdue()).isEqualTo(expectedDaysOverdue);
+        assertThat(report.get(0).daysOverdue()).isEqualTo(131);
     }
 
     @Test
     void shouldReportZeroDaysOverdueWhenLastPaymentCoversAFuturePeriod() {
-        LocalDate futurePeriod = LocalDate.now().plusMonths(1).withDayOfMonth(1);
+        LocalDate futurePeriod = LocalDate.parse("2026-12-01");
         stubActiveMembers(member(MEMBER_ID, null));
         when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(lastPaidPeriod(MEMBER_ID, futurePeriod)));
 
@@ -532,6 +536,122 @@ class PaymentServiceTest {
 
     private PaymentSearchRequest emptySearch() {
         return new PaymentSearchRequest(null, null, null, null, false);
+    }
+
+    @Test
+    void shouldListOnlyTheNonVoidedPaymentsOfTheLinkedMemberMostRecentPeriodFirst() {
+        LocalDate july = LocalDate.parse("2026-07-01");
+        LocalDate june = LocalDate.parse("2026-06-01");
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, july), payment(MEMBER_ID, june));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.payments()).extracting(OwnPaymentResponse::periodCovered).containsExactly(july, june);
+        verify(paymentRepository, never()).findByMemberIdOrderByPeriodCoveredDesc(any());
+    }
+
+    @Test
+    void shouldMapEveryOwnPaymentFieldFromThePayment() {
+        Payment payment = payment(MEMBER_ID, LocalDate.parse("2026-07-01"));
+        payment.setPaidAt(Instant.parse("2026-07-03T14:00:00Z"));
+        stubLinkedMember();
+        stubOwnPayments(payment);
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+        OwnPaymentResponse ownPayment = response.payments().getFirst();
+
+        assertThat(ownPayment).isEqualTo(new OwnPaymentResponse(PAYMENT_ID, AMOUNT, Instant.parse("2026-07-03T14:00:00Z"),
+                LocalDate.parse("2026-07-01"), PaymentMethod.CASH));
+    }
+
+    @Test
+    void shouldReportTheMostRecentOwnPeriodCoveredAsTheLastOne() {
+        LocalDate july = LocalDate.parse("2026-07-01");
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, july), payment(MEMBER_ID, LocalDate.parse("2026-06-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.lastPeriodCovered()).isEqualTo(july);
+    }
+
+    @Test
+    void shouldComputeOwnDaysOverdueFromTheMostRecentPeriodCovered() {
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")), payment(MEMBER_ID, LocalDate.parse("2026-08-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.daysOverdue()).isEqualTo(39);
+    }
+
+    @Test
+    void shouldReportNoOwnDaysOverdueWhenTheCurrentMonthIsPaid() {
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.daysOverdue()).isZero();
+    }
+
+    @Test
+    void shouldComputeOwnDaysOverdueFromJoinedAtWhenTheMemberNeverPaid() {
+        stubLinkedMember();
+        stubOwnPayments();
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.daysOverdue()).isEqualTo(312);
+    }
+
+    @Test
+    void shouldReportNoOwnDaysOverdueWhenTheMemberIsInactive() {
+        Member inactiveMember = member(MEMBER_ID, null);
+        inactiveMember.setStatus(MemberStatus.INACTIVE);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(inactiveMember));
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.daysOverdue()).isZero();
+    }
+
+    @Test
+    void shouldReportNoLastPeriodCoveredWhenTheMemberNeverPaid() {
+        stubLinkedMember();
+        stubOwnPayments();
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.lastPeriodCovered()).isNull();
+    }
+
+    @Test
+    void shouldRejectOwnPaymentsWhenTheAccountIsNotLinkedToAMember() {
+        assertThatThrownBy(() -> paymentService.getOwnPayments(SUPER_ADMIN_USER))
+                .isInstanceOf(AccountNotLinkedToMemberException.class)
+                .hasMessage("account 1 is not linked to a member");
+
+        verifyNoInteractions(memberRepository, paymentRepository);
+    }
+
+    @Test
+    void shouldThrowMemberNotFoundWhenTheLinkedMemberIsNotInTheTokenClub() {
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> paymentService.getOwnPayments(MEMBER_USER)).isInstanceOf(MemberNotFoundException.class);
+
+        verifyNoInteractions(paymentRepository);
+    }
+
+    private void stubLinkedMember() {
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(member(MEMBER_ID, null)));
+    }
+
+    private void stubOwnPayments(Payment... payments) {
+        when(paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(MEMBER_ID)).thenReturn(List.of(payments));
     }
 
     private Payment voidedPayment(Long memberId, LocalDate periodCovered) {
