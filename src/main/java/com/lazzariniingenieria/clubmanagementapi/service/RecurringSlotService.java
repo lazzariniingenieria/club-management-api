@@ -115,7 +115,7 @@ public class RecurringSlotService {
 
     @Transactional
     public RecurringSlotCreatedResponse renewRecurringSlot(AuthenticatedUser currentUser, Long recurringSlotId,
-                                                    RenewRecurringSlotRequest request) {
+                                                           RenewRecurringSlotRequest request) {
         RecurringSlot original = findRecurringSlotOrThrow(currentUser.clubId(), recurringSlotId);
         CreateRecurringSlotRequest renewal = new CreateRecurringSlotRequest(original.getCourtId(), original.getMemberId(),
                 original.getDescription(), original.getDayOfWeek(), original.getStartTime(), original.getEndTime(), request.validFrom(),

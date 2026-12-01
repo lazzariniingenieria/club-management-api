@@ -621,6 +621,7 @@ class ReservationServiceTest {
 
         return reservation;
     }
+
     private MemberLastPaidPeriod lastPaidPeriod(LocalDate lastPeriodCovered) {
         return new MemberLastPaidPeriod() {
             @Override

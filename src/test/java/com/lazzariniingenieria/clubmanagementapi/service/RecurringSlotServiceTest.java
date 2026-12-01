@@ -732,6 +732,7 @@ class RecurringSlotServiceTest {
     private Member member(MemberStatus status) {
         return Member.builder().id(MEMBER_ID).clubId(CLUB_ID).status(status).joinedAt(MEMBER_JOINED_AT).build();
     }
+
     private MemberLastPaidPeriod lastPaidPeriod(LocalDate lastPeriodCovered) {
         return new MemberLastPaidPeriod() {
             @Override
