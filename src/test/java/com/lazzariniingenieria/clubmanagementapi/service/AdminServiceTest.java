@@ -16,6 +16,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.UserAccount;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.AdminMapper;
 import com.lazzariniingenieria.clubmanagementapi.mapper.AdminMapperImpl;
@@ -271,6 +272,28 @@ class AdminServiceTest {
         assertThatThrownBy(() -> adminService.createAdmin(CURRENT_USER, request)).isInstanceOf(MemberNotFoundException.class);
 
         verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldAskToPromoteWhenCreatingAnAdminForAMemberThatHasAMemberAccount() {
+        CreateAdminRequest request = new CreateAdminRequest(DNI, RAW_PASSWORD, "admin@example.com", 5L);
+        when(userAccountRepository.existsByMemberIdAndClubIdAndRole(5L, CLUB_ID, UserRole.MEMBER)).thenReturn(true);
+
+        assertThatThrownBy(() -> adminService.createAdmin(CURRENT_USER, request))
+                .isInstanceOf(MemberAccountMustBePromotedException.class)
+                .hasMessage("member 5 already has a member account: promote it to admin instead of creating a new one");
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldReportTheMemberAccountBeforeTheDuplicateDniWhenCreatingAnAdmin() {
+        CreateAdminRequest request = new CreateAdminRequest(DNI, RAW_PASSWORD, "admin@example.com", 5L);
+        when(userAccountRepository.existsByMemberIdAndClubIdAndRole(5L, CLUB_ID, UserRole.MEMBER)).thenReturn(true);
+
+        assertThatThrownBy(() -> adminService.createAdmin(CURRENT_USER, request)).isInstanceOf(MemberAccountMustBePromotedException.class);
+
+        verify(userAccountRepository, never()).existsByClubIdAndDni(any(), any());
     }
 
     @Test

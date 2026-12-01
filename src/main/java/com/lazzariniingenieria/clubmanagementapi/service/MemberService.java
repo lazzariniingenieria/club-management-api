@@ -31,6 +31,7 @@ public class MemberService {
     private final FamilyGroupRepository familyGroupRepository;
     private final ReservationService reservationService;
     private final RecurringSlotService recurringSlotService;
+    private final MemberAccountService memberAccountService;
 
     public MemberResponse createMember(AuthenticatedUser currentUser, CreateMemberRequest request) {
         Long clubId = currentUser.clubId();
@@ -82,6 +83,7 @@ public class MemberService {
         return memberMapper.toResponse(member);
     }
 
+    @Transactional
     public MemberResponse updateMember(AuthenticatedUser currentUser, Long memberId, UpdateMemberRequest request) {
         Long clubId = currentUser.clubId();
         Member member = findMemberOrThrow(clubId, memberId);
@@ -96,6 +98,7 @@ public class MemberService {
             validateFullNameAvailable(clubId, request.firstName(), request.lastName());
         }
 
+        memberAccountService.syncMemberAccountDni(currentUser, memberId, dni);
         member.setFirstName(request.firstName());
         member.setLastName(request.lastName());
         member.setDni(dni);
@@ -119,12 +122,14 @@ public class MemberService {
         Member savedMember = memberRepository.save(member);
         int cancelledReservations = reservationService.cancelUpcomingReservationsOfMember(currentUser, memberId);
         int deactivatedRecurringSlots = recurringSlotService.deactivateRecurringSlotsOfMember(currentUser, memberId);
+        memberAccountService.deactivateMemberAccount(currentUser, memberId);
         log.info("Deactivated member memberId={} for clubId={}, cancelling {} upcoming reservation(s) and {} recurring slot(s)", memberId,
                 clubId, cancelledReservations, deactivatedRecurringSlots);
 
         return memberMapper.toResponse(savedMember);
     }
 
+    @Transactional
     public MemberResponse reactivateMember(AuthenticatedUser currentUser, Long memberId) {
         Long clubId = currentUser.clubId();
         Member member = findMemberOrThrow(clubId, memberId);
@@ -132,6 +137,7 @@ public class MemberService {
         markUpdated(member, currentUser.userAccountId());
 
         Member savedMember = memberRepository.save(member);
+        memberAccountService.reactivateMemberAccount(currentUser, memberId);
         log.info("Reactivated member memberId={} for clubId={}", memberId, clubId);
 
         return memberMapper.toResponse(savedMember);
