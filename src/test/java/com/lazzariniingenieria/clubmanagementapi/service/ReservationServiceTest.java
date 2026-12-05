@@ -30,6 +30,7 @@ import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundExcepti
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationAlreadyCancelledException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationSlotTakenException;
+import com.lazzariniingenieria.clubmanagementapi.exception.ReservationStatusConflictException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapper;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapperImpl;
 import com.lazzariniingenieria.clubmanagementapi.repository.ClubRepository;
@@ -529,6 +530,183 @@ class ReservationServiceTest {
 
         assertThatThrownBy(() -> reservationService.cancelReservation(CURRENT_USER, RESERVATION_ID))
                 .isInstanceOf(ReservationNotFoundException.class);
+    }
+
+    @Test
+    void shouldCreateARequestedReservationAsPending() {
+        stubClubCourtAndMember();
+        when(reservationRepository.save(any(Reservation.class))).thenAnswer(invocation -> withId(invocation.getArgument(0)));
+
+        ReservationCreatedResponse response = reservationService.requestReservation(CURRENT_USER, request("22:00", "23:00"));
+
+        assertThat(response.reservation().status()).isEqualTo(ReservationStatus.PENDING);
+        assertThat(response.reservation().reviewedAt()).isNull();
+    }
+
+    @Test
+    void shouldRejectARequestForASlotAlreadyConfirmed() {
+        stubClubCourtAndMember();
+        when(reservationRepository.findByCourtIdAndDateAndStatus(COURT_ID, TODAY, ReservationStatus.CONFIRMED))
+                .thenReturn(List.of(reservation("21:30", "22:30")));
+
+        assertThatThrownBy(() -> reservationService.requestReservation(CURRENT_USER, request("22:00", "23:00")))
+                .isInstanceOf(ReservationSlotTakenException.class);
+
+        verify(reservationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldApproveAPendingReservationRecordingWhoAndWhen() {
+        Reservation pending = stubReservationWithStatus(ReservationStatus.PENDING);
+        stubClubCourtAndMember();
+        when(reservationRepository.save(pending)).thenReturn(pending);
+
+        ReservationCreatedResponse response = reservationService.approveReservation(CURRENT_USER, RESERVATION_ID);
+
+        assertThat(pending.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+        assertThat(pending.getReviewedAt()).isEqualTo(NOW);
+        assertThat(pending.getReviewedByUserId()).isEqualTo(ACTING_USER_ID);
+        assertThat(response.reservation().status()).isEqualTo(ReservationStatus.CONFIRMED);
+    }
+
+    @Test
+    void shouldReportHowManyDaysTheMemberIsOverdueWhenApproving() {
+        Reservation pending = stubReservationWithStatus(ReservationStatus.PENDING);
+        stubClubCourtAndMember();
+        when(reservationRepository.save(pending)).thenReturn(pending);
+
+        ReservationCreatedResponse response = reservationService.approveReservation(CURRENT_USER, RESERVATION_ID);
+
+        assertThat(response.memberDaysOverdue()).isEqualTo(39);
+    }
+
+    @Test
+    void shouldAnswerConflictWhenApprovingAReservationThatIsNotPending() {
+        stubReservationWithStatus(ReservationStatus.CONFIRMED);
+
+        assertThatThrownBy(() -> reservationService.approveReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(ReservationStatusConflictException.class)
+                .hasMessage("Reservation 20 is not pending");
+
+        verify(reservationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldAnswerConflictWhenApprovingOverAConfirmedReservation() {
+        stubReservationWithStatus(ReservationStatus.PENDING);
+        stubClubCourtAndMember();
+        when(reservationRepository.findByCourtIdAndDateAndStatus(COURT_ID, TODAY, ReservationStatus.CONFIRMED))
+                .thenReturn(List.of(reservation("22:30", "23:00")));
+
+        assertThatThrownBy(() -> reservationService.approveReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(ReservationSlotTakenException.class)
+                .hasMessage("court 3 is already reserved at that time");
+
+        verify(reservationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldRejectApprovingAPendingReservationThatAlreadyStarted() {
+        Reservation pending = stubReservationWithStatus(ReservationStatus.PENDING);
+        pending.setStartTime(LocalTime.parse("20:00"));
+        stubClubCourtAndMember();
+
+        assertThatThrownBy(() -> reservationService.approveReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(InvalidReservationException.class)
+                .hasMessage("reservation cannot start in the past");
+    }
+
+    @Test
+    void shouldRejectApprovingWhenTheCourtIsBlocked() {
+        stubReservationWithStatus(ReservationStatus.PENDING);
+        stubClubCourtAndMember();
+        when(courtBlockRepository.findByCourtIdAndStartsAtLessThanAndEndsAtGreaterThan(COURT_ID, at("23:00"), at("22:00")))
+                .thenReturn(List.of(CourtBlock.builder().id(8L).courtId(COURT_ID).build()));
+
+        assertThatThrownBy(() -> reservationService.approveReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(ReservationSlotTakenException.class)
+                .hasMessage("court 3 is blocked at that time");
+    }
+
+    @Test
+    void shouldRejectAPendingReservationRecordingWhoAndWhen() {
+        Reservation pending = stubReservationWithStatus(ReservationStatus.PENDING);
+        when(reservationRepository.save(pending)).thenReturn(pending);
+
+        ReservationResponse response = reservationService.rejectReservation(CURRENT_USER, RESERVATION_ID);
+
+        assertThat(pending.getStatus()).isEqualTo(ReservationStatus.REJECTED);
+        assertThat(pending.getReviewedAt()).isEqualTo(NOW);
+        assertThat(pending.getReviewedByUserId()).isEqualTo(ACTING_USER_ID);
+        assertThat(response.status()).isEqualTo(ReservationStatus.REJECTED);
+    }
+
+    @Test
+    void shouldAnswerConflictWhenRejectingAReservationThatIsNotPending() {
+        stubReservationWithStatus(ReservationStatus.REJECTED);
+
+        assertThatThrownBy(() -> reservationService.rejectReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(ReservationStatusConflictException.class)
+                .hasMessage("Reservation 20 is not pending");
+
+        verify(reservationRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldListThePendingReservationsOfEveryCourtOfTheClubFromToday() {
+        Court secondCourt = court();
+        secondCourt.setId(4L);
+        Reservation pending = reservation("22:00", "23:00");
+        pending.setStatus(ReservationStatus.PENDING);
+        when(courtRepository.findByClubIdOrderByNameAsc(CLUB_ID)).thenReturn(List.of(court(), secondCourt));
+        when(reservationRepository.findByCourtIdInAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(List.of(COURT_ID, 4L),
+                ReservationStatus.PENDING, TODAY)).thenReturn(List.of(pending));
+
+        List<ReservationResponse> response = reservationService.listPendingReservations(CLUB_ID);
+
+        assertThat(response).hasSize(1);
+        assertThat(response.getFirst().status()).isEqualTo(ReservationStatus.PENDING);
+    }
+
+    @Test
+    void shouldReturnNoPendingReservationsWhenTheClubHasNoCourts() {
+        when(courtRepository.findByClubIdOrderByNameAsc(CLUB_ID)).thenReturn(List.of());
+
+        List<ReservationResponse> response = reservationService.listPendingReservations(CLUB_ID);
+
+        assertThat(response).isEmpty();
+        verify(reservationRepository, never()).findByCourtIdInAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(any(), any(),
+                any());
+    }
+
+    @Test
+    void shouldCancelAPendingReservation() {
+        Reservation pending = stubReservationWithStatus(ReservationStatus.PENDING);
+        when(reservationRepository.save(pending)).thenReturn(pending);
+
+        ReservationResponse response = reservationService.cancelReservation(CURRENT_USER, RESERVATION_ID);
+
+        assertThat(response.status()).isEqualTo(ReservationStatus.CANCELLED);
+    }
+
+    @Test
+    void shouldAnswerConflictWhenCancellingARejectedReservation() {
+        stubReservationWithStatus(ReservationStatus.REJECTED);
+
+        assertThatThrownBy(() -> reservationService.cancelReservation(CURRENT_USER, RESERVATION_ID))
+                .isInstanceOf(ReservationStatusConflictException.class)
+                .hasMessage("Reservation 20 was rejected");
+
+        verify(reservationRepository, never()).save(any());
+    }
+
+    private Reservation stubReservationWithStatus(ReservationStatus status) {
+        Reservation reservation = withId(reservation("22:00", "23:00"));
+        reservation.setStatus(status);
+        when(reservationRepository.findById(RESERVATION_ID)).thenReturn(Optional.of(reservation));
+        when(courtRepository.existsByIdAndClubId(COURT_ID, CLUB_ID)).thenReturn(true);
+
+        return reservation;
     }
 
     private List<Reservation> stubReservationsAroundTheBlock() {

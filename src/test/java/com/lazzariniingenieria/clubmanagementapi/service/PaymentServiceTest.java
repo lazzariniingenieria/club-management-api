@@ -81,7 +81,8 @@ class PaymentServiceTest {
     @BeforeEach
     void setUp() {
         MemberDelinquencyCalculator memberDelinquencyCalculator = new MemberDelinquencyCalculator(paymentRepository, CLUB_CLOCK);
-        paymentService = new PaymentService(paymentRepository, memberRepository, paymentMapper, memberDelinquencyCalculator);
+        paymentService = new PaymentService(paymentRepository, memberRepository, paymentMapper, memberDelinquencyCalculator,
+                new LinkedMemberResolver());
     }
 
     @Test

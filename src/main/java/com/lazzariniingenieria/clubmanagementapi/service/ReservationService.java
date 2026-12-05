@@ -18,6 +18,7 @@ import com.lazzariniingenieria.clubmanagementapi.exception.InvalidReservationExc
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationAlreadyCancelledException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationSlotTakenException;
+import com.lazzariniingenieria.clubmanagementapi.exception.ReservationStatusConflictException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapper;
 import com.lazzariniingenieria.clubmanagementapi.repository.CourtBlockRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.CourtRepository;
@@ -55,22 +56,49 @@ public class ReservationService {
 
     @Transactional
     public ReservationCreatedResponse createReservation(AuthenticatedUser currentUser, CreateReservationRequest request) {
-        Long clubId = currentUser.clubId();
-        courtBookingRules.validateCourtsEnabled(clubId);
-        Court court = courtBookingRules.lockActiveCourtOrThrow(clubId, request.courtId());
-        Member member = courtBookingRules.lockActiveMember(clubId, request.memberId());
-        courtBookingRules.validateFitsCourtHours(court, request.startTime(), request.endTime());
-        validateStartsInTheFuture(request);
-        validateCourtIsNotBlocked(court.getId(), request);
-        validateSlotIsNotReserved(court.getId(), request);
+        return saveNewReservation(currentUser, request, ReservationStatus.CONFIRMED);
+    }
 
-        Reservation savedReservation = reservationRepository.save(newReservation(currentUser, request));
+    @Transactional
+    public ReservationCreatedResponse requestReservation(AuthenticatedUser currentUser, CreateReservationRequest request) {
+        return saveNewReservation(currentUser, request, ReservationStatus.PENDING);
+    }
+
+    @Transactional
+    public ReservationCreatedResponse approveReservation(AuthenticatedUser currentUser, Long reservationId) {
+        Reservation reservation = findPendingReservationOrThrow(currentUser.clubId(), reservationId);
+        Member member = validateCanBeConfirmed(currentUser.clubId(), requestOf(reservation));
+        markReviewed(currentUser, reservation, ReservationStatus.CONFIRMED);
+        Reservation savedReservation = reservationRepository.save(reservation);
         long memberDaysOverdue = memberDelinquencyCalculator.daysOverdue(member);
-        log.info("Reserved courtId={} on {} from {} to {} for memberId={} ({} days overdue) with reservationId={} in clubId={}",
-                court.getId(), request.date(), request.startTime(), request.endTime(), request.memberId(), memberDaysOverdue,
-                savedReservation.getId(), clubId);
+        log.info("Approved reservationId={} for memberId={} ({} days overdue) in clubId={} by userAccountId={}", reservationId,
+                reservation.getMemberId(), memberDaysOverdue, currentUser.clubId(), currentUser.userAccountId());
 
         return new ReservationCreatedResponse(toResponse(savedReservation), memberDaysOverdue);
+    }
+
+    @Transactional
+    public ReservationResponse rejectReservation(AuthenticatedUser currentUser, Long reservationId) {
+        Reservation reservation = findPendingReservationOrThrow(currentUser.clubId(), reservationId);
+        markReviewed(currentUser, reservation, ReservationStatus.REJECTED);
+        Reservation savedReservation = reservationRepository.save(reservation);
+        log.info("Rejected reservationId={} in clubId={} by userAccountId={}", reservationId, currentUser.clubId(),
+                currentUser.userAccountId());
+
+        return toResponse(savedReservation);
+    }
+
+    public List<ReservationResponse> listPendingReservations(Long clubId) {
+        List<Long> courtIds = courtIdsToSearch(clubId, null);
+
+        if (courtIds.isEmpty()) {
+            return List.of();
+        }
+
+        List<Reservation> pending = reservationRepository.findByCourtIdInAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(
+                courtIds, ReservationStatus.PENDING, LocalDate.now(clubClock));
+
+        return toResponses(pending);
     }
 
     public List<ReservationResponse> listReservations(Long clubId, ReservationSearchRequest filter) {
@@ -136,9 +164,14 @@ public class ReservationService {
     public ReservationResponse cancelReservation(AuthenticatedUser currentUser, Long reservationId) {
         Reservation reservation = findReservationOrThrow(currentUser.clubId(), reservationId);
         boolean alreadyCancelled = reservation.getStatus() == ReservationStatus.CANCELLED;
+        boolean rejected = reservation.getStatus() == ReservationStatus.REJECTED;
 
         if (alreadyCancelled) {
             throw new ReservationAlreadyCancelledException(reservationId);
+        }
+
+        if (rejected) {
+            throw new ReservationStatusConflictException("Reservation " + reservationId + " was rejected");
         }
 
         reservation.setStatus(ReservationStatus.CANCELLED);
@@ -149,6 +182,51 @@ public class ReservationService {
                 currentUser.userAccountId());
 
         return toResponse(savedReservation);
+    }
+
+    private ReservationCreatedResponse saveNewReservation(AuthenticatedUser currentUser, CreateReservationRequest request,
+                                                          ReservationStatus status) {
+        Member member = validateCanBeConfirmed(currentUser.clubId(), request);
+        Reservation savedReservation = reservationRepository.save(newReservation(currentUser, request, status));
+        long memberDaysOverdue = memberDelinquencyCalculator.daysOverdue(member);
+        log.info("Saved {} reservationId={} of courtId={} on {} from {} to {} for memberId={} ({} days overdue) in clubId={}", status,
+                savedReservation.getId(), request.courtId(), request.date(), request.startTime(), request.endTime(), request.memberId(),
+                memberDaysOverdue, currentUser.clubId());
+
+        return new ReservationCreatedResponse(toResponse(savedReservation), memberDaysOverdue);
+    }
+
+    private Member validateCanBeConfirmed(Long clubId, CreateReservationRequest request) {
+        courtBookingRules.validateCourtsEnabled(clubId);
+        Court court = courtBookingRules.lockActiveCourtOrThrow(clubId, request.courtId());
+        Member member = courtBookingRules.lockActiveMember(clubId, request.memberId());
+        courtBookingRules.validateFitsCourtHours(court, request.startTime(), request.endTime());
+        validateStartsInTheFuture(request);
+        validateCourtIsNotBlocked(court.getId(), request);
+        validateSlotIsNotReserved(court.getId(), request);
+
+        return member;
+    }
+
+    private Reservation findPendingReservationOrThrow(Long clubId, Long reservationId) {
+        Reservation reservation = findReservationOrThrow(clubId, reservationId);
+
+        if (reservation.getStatus() != ReservationStatus.PENDING) {
+            throw new ReservationStatusConflictException("Reservation " + reservationId + " is not pending");
+        }
+
+        return reservation;
+    }
+
+    private void markReviewed(AuthenticatedUser currentUser, Reservation reservation, ReservationStatus status) {
+        reservation.setStatus(status);
+        reservation.setReviewedAt(Instant.now(clubClock));
+        reservation.setReviewedByUserId(currentUser.userAccountId());
+    }
+
+    private CreateReservationRequest requestOf(Reservation reservation) {
+        return new CreateReservationRequest(reservation.getCourtId(), reservation.getMemberId(), reservation.getDate(),
+                reservation.getStartTime(), reservation.getEndTime());
     }
 
     private void validateStartsInTheFuture(CreateReservationRequest request) {
@@ -282,7 +360,7 @@ public class ReservationService {
         return reservation;
     }
 
-    private Reservation newReservation(AuthenticatedUser currentUser, CreateReservationRequest request) {
+    private Reservation newReservation(AuthenticatedUser currentUser, CreateReservationRequest request, ReservationStatus status) {
         return Reservation.builder()
                 .courtId(request.courtId())
                 .memberId(request.memberId())
@@ -290,7 +368,7 @@ public class ReservationService {
                 .date(request.date())
                 .startTime(request.startTime())
                 .endTime(request.endTime())
-                .status(ReservationStatus.CONFIRMED)
+                .status(status)
                 .createdAt(Instant.now(clubClock))
                 .createdByUserId(currentUser.userAccountId())
                 .build();

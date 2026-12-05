@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 class ReservationMigrationScriptTest {
 
     private static final String CREATE_RESERVATION_SCRIPT = "db/migration/V16__create_reservation_table.sql";
+    private static final String PENDING_AND_REJECTED_SCRIPT = "db/migration/V20__add_pending_and_rejected_reservations.sql";
 
     @Test
     void shouldEnableBtreeGistBeforeTheExclusionConstraintNeedsIt() throws IOException {
@@ -49,6 +50,29 @@ class ReservationMigrationScriptTest {
         String script = readNormalized(CREATE_RESERVATION_SCRIPT);
 
         assertThat(script).contains("constraint ck_reservation_ends_after_starts check (end_time > start_time)");
+    }
+
+    @Test
+    void shouldAllowPendingAndRejectedReservations() throws IOException {
+        String script = readNormalized(PENDING_AND_REJECTED_SCRIPT);
+
+        assertThat(script).contains("check (status in ('pending', 'confirmed', 'rejected', 'cancelled'))");
+    }
+
+    @Test
+    void shouldRecordTheReviewOnlyOnceAPendingReservationIsDecided() throws IOException {
+        String script = readNormalized(PENDING_AND_REJECTED_SCRIPT);
+
+        assertThat(script).contains("check ((reviewed_at is null) = (reviewed_by_user_id is null))");
+        assertThat(script).contains("check (status <> 'pending' or reviewed_at is null)");
+        assertThat(script).contains("check (status <> 'rejected' or reviewed_at is not null)");
+    }
+
+    @Test
+    void shouldKeepOnlyConfirmedReservationsOccupyingTheCourt() throws IOException {
+        String script = readNormalized(PENDING_AND_REJECTED_SCRIPT);
+
+        assertThat(script).doesNotContain("ex_reservation_no_overlap");
     }
 
     private String readNormalized(String resourcePath) throws IOException {
