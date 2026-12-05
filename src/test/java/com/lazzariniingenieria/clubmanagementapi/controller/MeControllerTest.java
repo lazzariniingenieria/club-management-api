@@ -7,27 +7,44 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lazzariniingenieria.clubmanagementapi.config.SecurityConfig;
+import com.lazzariniingenieria.clubmanagementapi.dto.CourtAvailabilityResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.CreateOwnReservationRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.OccupiedSlotResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentsResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnReservationResponse;
 import com.lazzariniingenieria.clubmanagementapi.entity.PaymentMethod;
+import com.lazzariniingenieria.clubmanagementapi.entity.ReservationSource;
+import com.lazzariniingenieria.clubmanagementapi.entity.ReservationStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AccountNotLinkedToMemberException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidReservationException;
+import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
 import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
+import com.lazzariniingenieria.clubmanagementapi.service.CourtAvailabilityService;
+import com.lazzariniingenieria.clubmanagementapi.service.OwnReservationService;
 import com.lazzariniingenieria.clubmanagementapi.service.PaymentService;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -40,6 +57,7 @@ class MeControllerTest {
 
     private static final Long CLUB_ID = 1L;
     private static final Long MEMBER_ID = 7L;
+    private static final String FIXTURES_PATH = "fixtures/own-reservation/";
     private static final AuthenticatedUser MEMBER_USER = new AuthenticatedUser(3L, CLUB_ID, UserRole.MEMBER, MEMBER_ID);
     private static final AuthenticatedUser ADMIN_MEMBER_USER = new AuthenticatedUser(5L, CLUB_ID, UserRole.ADMIN, MEMBER_ID);
     private static final AuthenticatedUser SUPER_ADMIN_USER = new AuthenticatedUser(1L, CLUB_ID, UserRole.SUPER_ADMIN, null);
@@ -49,6 +67,12 @@ class MeControllerTest {
 
     @MockitoBean
     private PaymentService paymentService;
+
+    @MockitoBean
+    private OwnReservationService ownReservationService;
+
+    @MockitoBean
+    private CourtAvailabilityService courtAvailabilityService;
 
     @MockitoBean
     private JwtService jwtService;
@@ -107,6 +131,142 @@ class MeControllerTest {
                 .andExpect(status().isUnauthorized());
 
         verify(paymentService, never()).getOwnPayments(any());
+    }
+
+    @Test
+    void shouldListTheOwnReservationsOfTheMember() throws Exception {
+        when(ownReservationService.listOwnReservations(MEMBER_USER)).thenReturn(List.of(ownReservation(ReservationStatus.CONFIRMED)));
+
+        mockMvc.perform(get("/api/me/reservations").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id", is(20)))
+                .andExpect(jsonPath("$[0].courtId", is(3)))
+                .andExpect(jsonPath("$[0].courtName", is("Padel 1")))
+                .andExpect(jsonPath("$[0].source", is("MEMBER")))
+                .andExpect(jsonPath("$[0].date", is("2026-11-10")))
+                .andExpect(jsonPath("$[0].startTime", is("18:00:00")))
+                .andExpect(jsonPath("$[0].endTime", is("19:00:00")))
+                .andExpect(jsonPath("$[0].status", is("CONFIRMED")))
+                .andExpect(jsonPath("$[0].createdByUserId").doesNotExist())
+                .andExpect(jsonPath("$[0].memberId").doesNotExist());
+    }
+
+    @Test
+    void shouldCreateAnOwnReservation() throws Exception {
+        String requestBody = readFixture("create-own-reservation-request-valid.json");
+        CreateOwnReservationRequest expectedRequest = new CreateOwnReservationRequest(3L, LocalDate.parse("2026-11-10"),
+                LocalTime.parse("18:00"), LocalTime.parse("19:00"));
+        OwnReservationResponse created = ownReservation(ReservationStatus.CONFIRMED);
+        when(ownReservationService.createOwnReservation(MEMBER_USER, expectedRequest)).thenReturn(created);
+
+        mockMvc.perform(post("/api/me/reservations")
+                        .with(authenticatedAs(MEMBER_USER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id", is(20)));
+    }
+
+    @Test
+    void shouldRejectAnOwnReservationWithoutCourt() throws Exception {
+        String requestBody = readFixture("create-own-reservation-request-missing-court.json");
+
+        mockMvc.perform(post("/api/me/reservations")
+                        .with(authenticatedAs(MEMBER_USER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0]", is("courtId: courtId is required")));
+
+        verify(ownReservationService, never()).createOwnReservation(any(), any());
+    }
+
+    @Test
+    void shouldCancelAnOwnReservation() throws Exception {
+        when(ownReservationService.cancelOwnReservation(MEMBER_USER, 20L)).thenReturn(ownReservation(ReservationStatus.CANCELLED));
+
+        mockMvc.perform(patch("/api/me/reservations/{reservationId}/cancel", 20L).with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("CANCELLED")));
+    }
+
+    @Test
+    void shouldAnswerNotFoundWhenCancellingAReservationThatIsNotOwn() throws Exception {
+        when(ownReservationService.cancelOwnReservation(MEMBER_USER, 20L)).thenThrow(new ReservationNotFoundException(20L));
+
+        mockMvc.perform(patch("/api/me/reservations/{reservationId}/cancel", 20L).with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void shouldAnswerBadRequestWhenCancellingAnOccurrenceOfARecurringSlot() throws Exception {
+        String message = "reservation 20 belongs to a recurring slot: ask the club to cancel it";
+        when(ownReservationService.cancelOwnReservation(MEMBER_USER, 20L)).thenThrow(new InvalidReservationException(message));
+
+        mockMvc.perform(patch("/api/me/reservations/{reservationId}/cancel", 20L).with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is(message)));
+    }
+
+    @Test
+    void shouldReturnTheCourtAvailabilityOfTheDay() throws Exception {
+        CourtAvailabilityResponse court = new CourtAvailabilityResponse(3L, "Padel 1", "Padel", LocalTime.parse("08:00"),
+                LocalTime.parse("23:00"), List.of(new OccupiedSlotResponse(LocalTime.parse("18:00"), LocalTime.parse("19:00"))));
+        when(courtAvailabilityService.getAvailability(CLUB_ID, LocalDate.parse("2026-11-10"))).thenReturn(List.of(court));
+
+        mockMvc.perform(get("/api/me/courts/availability").param("date", "2026-11-10").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].courtId", is(3)))
+                .andExpect(jsonPath("$[0].name", is("Padel 1")))
+                .andExpect(jsonPath("$[0].openingTime", is("08:00:00")))
+                .andExpect(jsonPath("$[0].closingTime", is("23:00:00")))
+                .andExpect(jsonPath("$[0].occupiedSlots[0].startTime", is("18:00:00")))
+                .andExpect(jsonPath("$[0].occupiedSlots[0].endTime", is("19:00:00")));
+    }
+
+    @Test
+    void shouldRejectTheCourtAvailabilityWithoutDate() throws Exception {
+        mockMvc.perform(get("/api/me/courts/availability").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0]", is("date: date is required")));
+
+        verify(courtAvailabilityService, never()).getAvailability(any(), any());
+    }
+
+    @Test
+    void shouldRejectTheCourtAvailabilityWithAMalformedDate() throws Exception {
+        mockMvc.perform(get("/api/me/courts/availability").param("date", "10/11/2026").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0]", is("date: invalid value")));
+
+        verify(courtAvailabilityService, never()).getAvailability(any(), any());
+    }
+
+    @Test
+    void shouldReturnUnauthorizedWhenBookingWithoutAuthentication() throws Exception {
+        String requestBody = readFixture("create-own-reservation-request-valid.json");
+
+        mockMvc.perform(post("/api/me/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isUnauthorized());
+
+        verify(ownReservationService, never()).createOwnReservation(any(), any());
+    }
+
+    private OwnReservationResponse ownReservation(ReservationStatus status) {
+        return new OwnReservationResponse(20L, 3L, "Padel 1", ReservationSource.MEMBER, LocalDate.parse("2026-11-10"),
+                LocalTime.parse("18:00"), LocalTime.parse("19:00"), status);
+    }
+
+    private String readFixture(String fileName) throws IOException {
+        String resourcePath = FIXTURES_PATH + fileName;
+
+        try (InputStream inputStream = getClass().getClassLoader().getResourceAsStream(resourcePath)) {
+            byte[] fileBytes = inputStream.readAllBytes();
+
+            return new String(fileBytes, StandardCharsets.UTF_8);
+        }
     }
 
     private OwnPaymentsResponse ownPaymentsResponse() {

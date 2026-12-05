@@ -210,7 +210,7 @@ class AuthControllerTest {
     }
 
     @Test
-    void shouldReturnForbiddenWhenMemberChangesOwnPassword() throws Exception {
+    void shouldChangeOwnPasswordWhenRequesterIsAMember() throws Exception {
         String requestBody = readFixture("change-own-password-request-valid.json");
         AuthenticatedUser member = new AuthenticatedUser(3L, CLUB_ID, UserRole.MEMBER, 9L);
 
@@ -218,7 +218,9 @@ class AuthControllerTest {
                         .with(authenticatedAs(member))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNoContent());
+
+        verify(authService).changeOwnPassword(member, new ChangeOwnPasswordRequest("brand-new-password"));
     }
 
     @Test

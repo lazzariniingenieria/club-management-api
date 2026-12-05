@@ -24,4 +24,6 @@ public interface CourtRepository extends JpaRepository<Court, Long> {
     Optional<Court> findByIdAndClubIdForUpdate(@Param("id") Long id, @Param("clubId") Long clubId);
 
     List<Court> findByClubIdOrderByNameAsc(Long clubId);
+
+    List<Court> findByClubIdAndActiveTrueOrderByNameAsc(Long clubId);
 }

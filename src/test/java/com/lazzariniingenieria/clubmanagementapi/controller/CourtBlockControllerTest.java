@@ -164,7 +164,7 @@ class CourtBlockControllerTest {
                 LocalDateTime.parse("2026-08-05T23:59"));
         ReservationResponse activity = new ReservationResponse(45L, COURT_ID, null, ReservationSource.ACTIVITY, 30L, "Escuela de tenis",
                 LocalDate.parse("2026-08-04"), LocalTime.of(17, 0), LocalTime.of(18, 0), ReservationStatus.CONFIRMED,
-                Instant.parse("2026-07-30T12:00:00Z"), 2L, null, null);
+                Instant.parse("2026-07-30T12:00:00Z"), 2L, null, null, null, null);
         when(courtBlockService.listAffectedReservations(CLUB_ID, COURT_ID, filter)).thenReturn(List.of(activity));
 
         mockMvc.perform(get(BLOCKS_PATH + "/affected-reservations", COURT_ID)

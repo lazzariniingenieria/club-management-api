@@ -218,6 +218,13 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, exception.getMessage(), List.of());
     }
 
+    @ExceptionHandler(ReservationStatusConflictException.class)
+    public ResponseEntity<ApiErrorDto> handleReservationStatusConflict(ReservationStatusConflictException exception) {
+        log.warn("Rejected a change the status of the reservation does not allow: {}", exception.getMessage());
+
+        return buildResponse(HttpStatus.CONFLICT, exception.getMessage(), List.of());
+    }
+
     @ExceptionHandler(RecurringSlotNotFoundException.class)
     public ResponseEntity<ApiErrorDto> handleRecurringSlotNotFound(RecurringSlotNotFoundException exception) {
         log.warn("Recurring slot lookup failed: {}", exception.getMessage());
