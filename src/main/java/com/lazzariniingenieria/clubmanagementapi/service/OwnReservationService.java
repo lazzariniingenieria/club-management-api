@@ -5,13 +5,16 @@ import com.lazzariniingenieria.clubmanagementapi.dto.CreateReservationRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnReservationResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.ReservationCreatedResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.ReservationResponse;
+import com.lazzariniingenieria.clubmanagementapi.entity.Court;
 import com.lazzariniingenieria.clubmanagementapi.entity.Reservation;
 import com.lazzariniingenieria.clubmanagementapi.entity.ReservationSource;
 import com.lazzariniingenieria.clubmanagementapi.entity.ReservationStatus;
+import com.lazzariniingenieria.clubmanagementapi.exception.CourtNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.InvalidReservationException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationAlreadyCancelledException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapper;
+import com.lazzariniingenieria.clubmanagementapi.repository.CourtRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.ReservationRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Clock;
@@ -19,7 +22,12 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +41,7 @@ public class OwnReservationService {
 
     private final ReservationService reservationService;
     private final ReservationRepository reservationRepository;
+    private final CourtRepository courtRepository;
     private final CourtBookingRules courtBookingRules;
     private final LinkedMemberResolver linkedMemberResolver;
     private final ReservationMapper reservationMapper;
@@ -44,8 +53,15 @@ public class OwnReservationService {
         LocalDate today = LocalDate.now(clubClock);
         List<Reservation> fromToday = reservationRepository.findByMemberIdAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(memberId,
                 today);
+        Map<Long, String> courtNamesById = courtNamesOf(fromToday);
+        List<OwnReservationResponse> responses = new ArrayList<>();
 
-        return reservationMapper.toOwnResponseList(fromToday);
+        for (Reservation reservation : fromToday) {
+            String courtName = courtNamesById.get(reservation.getCourtId());
+            responses.add(reservationMapper.toOwnResponse(reservation, courtName));
+        }
+
+        return responses;
     }
 
     @Transactional
@@ -56,7 +72,7 @@ public class OwnReservationService {
                 request.startTime(), request.endTime());
         ReservationCreatedResponse created = reservationService.requestReservation(currentUser, reservation);
 
-        return reservationMapper.toOwnResponse(created.reservation());
+        return reservationMapper.toOwnResponse(created.reservation(), courtNameOf(request.courtId()));
     }
 
     @Transactional
@@ -68,7 +84,29 @@ public class OwnReservationService {
         validateCancellableByTheMember(reservation);
         ReservationResponse cancelled = reservationService.cancelReservation(currentUser, reservationId);
 
-        return reservationMapper.toOwnResponse(cancelled);
+        return reservationMapper.toOwnResponse(cancelled, courtNameOf(reservation.getCourtId()));
+    }
+
+    private Map<Long, String> courtNamesOf(List<Reservation> reservations) {
+        Set<Long> courtIds = new HashSet<>();
+
+        for (Reservation reservation : reservations) {
+            courtIds.add(reservation.getCourtId());
+        }
+
+        Map<Long, String> courtNamesById = new HashMap<>();
+
+        for (Court court : courtRepository.findAllById(courtIds)) {
+            courtNamesById.put(court.getId(), court.getName());
+        }
+
+        return courtNamesById;
+    }
+
+    private String courtNameOf(Long courtId) {
+        Court court = courtRepository.findById(courtId).orElseThrow(() -> new CourtNotFoundException(courtId));
+
+        return court.getName();
     }
 
     private void validateFitsTheSlotGrid(CreateOwnReservationRequest request) {

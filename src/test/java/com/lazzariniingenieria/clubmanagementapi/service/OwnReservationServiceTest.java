@@ -14,6 +14,7 @@ import com.lazzariniingenieria.clubmanagementapi.dto.CreateReservationRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnReservationResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.ReservationCreatedResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.ReservationResponse;
+import com.lazzariniingenieria.clubmanagementapi.entity.Court;
 import com.lazzariniingenieria.clubmanagementapi.entity.Reservation;
 import com.lazzariniingenieria.clubmanagementapi.entity.ReservationSource;
 import com.lazzariniingenieria.clubmanagementapi.entity.ReservationStatus;
@@ -24,6 +25,7 @@ import com.lazzariniingenieria.clubmanagementapi.exception.ReservationAlreadyCan
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapper;
 import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapperImpl;
+import com.lazzariniingenieria.clubmanagementapi.repository.CourtRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.ReservationRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Clock;
@@ -33,6 +35,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,6 +51,8 @@ class OwnReservationServiceTest {
     private static final Long CLUB_ID = 1L;
     private static final Long MEMBER_ID = 7L;
     private static final Long COURT_ID = 3L;
+    private static final Long DEACTIVATED_COURT_ID = 4L;
+    private static final String COURT_NAME = "Padel 1";
     private static final Long RESERVATION_ID = 20L;
     private static final LocalDate TODAY = LocalDate.parse("2026-11-09");
     private static final LocalDate TOMORROW = LocalDate.parse("2026-11-10");
@@ -65,6 +70,9 @@ class OwnReservationServiceTest {
     private ReservationRepository reservationRepository;
 
     @Mock
+    private CourtRepository courtRepository;
+
+    @Mock
     private CourtBookingRules courtBookingRules;
 
     private final ReservationMapper reservationMapper = new ReservationMapperImpl();
@@ -73,7 +81,7 @@ class OwnReservationServiceTest {
 
     @BeforeEach
     void setUp() {
-        ownReservationService = new OwnReservationService(reservationService, reservationRepository, courtBookingRules,
+        ownReservationService = new OwnReservationService(reservationService, reservationRepository, courtRepository, courtBookingRules,
                 new LinkedMemberResolver(), reservationMapper, CLUB_CLOCK);
     }
 
@@ -82,11 +90,51 @@ class OwnReservationServiceTest {
         Reservation reservation = reservation(ReservationSource.MEMBER, TOMORROW, "18:00");
         when(reservationRepository.findByMemberIdAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(MEMBER_ID, TODAY))
                 .thenReturn(List.of(reservation));
+        when(courtRepository.findAllById(Set.of(COURT_ID))).thenReturn(List.of(court(COURT_ID, COURT_NAME)));
 
         List<OwnReservationResponse> response = ownReservationService.listOwnReservations(MEMBER_USER);
 
-        assertThat(response).containsExactly(new OwnReservationResponse(RESERVATION_ID, COURT_ID, ReservationSource.MEMBER, TOMORROW,
-                LocalTime.parse("18:00"), LocalTime.parse("19:00"), ReservationStatus.CONFIRMED));
+        assertThat(response).containsExactly(new OwnReservationResponse(RESERVATION_ID, COURT_ID, COURT_NAME, ReservationSource.MEMBER,
+                TOMORROW, LocalTime.parse("18:00"), LocalTime.parse("19:00"), ReservationStatus.CONFIRMED));
+    }
+
+    @Test
+    void shouldNameTheCourtOfEachOwnReservationIncludingADeactivatedOne() {
+        Reservation onActiveCourt = reservation(ReservationSource.MEMBER, TOMORROW, "18:00");
+        Reservation onDeactivatedCourt = reservation(ReservationSource.MEMBER, TOMORROW, "20:00");
+        onDeactivatedCourt.setCourtId(DEACTIVATED_COURT_ID);
+        onDeactivatedCourt.setStatus(ReservationStatus.CANCELLED);
+        Court deactivatedCourt = court(DEACTIVATED_COURT_ID, "Tenis 1");
+        deactivatedCourt.setActive(false);
+        when(reservationRepository.findByMemberIdAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(MEMBER_ID, TODAY))
+                .thenReturn(List.of(onActiveCourt, onDeactivatedCourt));
+        when(courtRepository.findAllById(Set.of(COURT_ID, DEACTIVATED_COURT_ID)))
+                .thenReturn(List.of(court(COURT_ID, COURT_NAME), deactivatedCourt));
+
+        List<OwnReservationResponse> response = ownReservationService.listOwnReservations(MEMBER_USER);
+
+        assertThat(response).extracting(OwnReservationResponse::courtName).containsExactly(COURT_NAME, "Tenis 1");
+    }
+
+    @Test
+    void shouldReturnTheCourtNameOfTheRequestedReservation() {
+        when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
+        stubCourt();
+
+        OwnReservationResponse response = ownReservationService.createOwnReservation(MEMBER_USER, CREATE_REQUEST);
+
+        assertThat(response.courtName()).isEqualTo(COURT_NAME);
+    }
+
+    @Test
+    void shouldReturnTheCourtNameOfTheCancelledReservation() {
+        stubOwnReservation(reservation(ReservationSource.MEMBER, TOMORROW, "18:00"));
+        when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
+        stubCourt();
+
+        OwnReservationResponse response = ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID);
+
+        assertThat(response.courtName()).isEqualTo(COURT_NAME);
     }
 
     @Test
@@ -109,6 +157,7 @@ class OwnReservationServiceTest {
     @Test
     void shouldRequestTheReservationInTheNameOfTheMemberOfTheToken() {
         when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
+        stubCourt();
 
         ownReservationService.createOwnReservation(MEMBER_USER, CREATE_REQUEST);
 
@@ -122,10 +171,11 @@ class OwnReservationServiceTest {
     @Test
     void shouldReturnThePendingReservationWithoutTheAuditOfWhoCreatedIt() {
         when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
+        stubCourt();
 
         OwnReservationResponse response = ownReservationService.createOwnReservation(MEMBER_USER, CREATE_REQUEST);
 
-        assertThat(response).isEqualTo(new OwnReservationResponse(RESERVATION_ID, COURT_ID, ReservationSource.MEMBER, TOMORROW,
+        assertThat(response).isEqualTo(new OwnReservationResponse(RESERVATION_ID, COURT_ID, COURT_NAME, ReservationSource.MEMBER, TOMORROW,
                 LocalTime.parse("18:00"), LocalTime.parse("19:00"), ReservationStatus.PENDING));
     }
 
@@ -133,6 +183,7 @@ class OwnReservationServiceTest {
     @ValueSource(strings = {"18:00-19:00", "18:00-19:30", "18:30-20:30"})
     void shouldAcceptEveryAllowedDurationOnTheHalfHourGrid(String range) {
         when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
+        stubCourt();
 
         ownReservationService.createOwnReservation(MEMBER_USER, ownRequest(range));
 
@@ -171,6 +222,7 @@ class OwnReservationServiceTest {
     void shouldCancelAnOwnOneOffReservationThatHasNotStarted() {
         stubOwnReservation(reservation(ReservationSource.MEMBER, TOMORROW, "18:00"));
         when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
+        stubCourt();
 
         OwnReservationResponse response = ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID);
 
@@ -213,6 +265,7 @@ class OwnReservationServiceTest {
     void shouldAllowCancellingAReservationThatStartsLaterToday() {
         stubOwnReservation(reservation(ReservationSource.MEMBER, TODAY, "19:00"));
         when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
+        stubCourt();
 
         ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID);
 
@@ -225,6 +278,7 @@ class OwnReservationServiceTest {
         pending.setStatus(ReservationStatus.PENDING);
         stubOwnReservation(pending);
         when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
+        stubCourt();
 
         OwnReservationResponse response = ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID);
 
@@ -254,6 +308,19 @@ class OwnReservationServiceTest {
     private void stubCourtsDisabled() {
         InvalidReservationException courtsDisabled = new InvalidReservationException("courts are not enabled for club 1");
         doThrow(courtsDisabled).when(courtBookingRules).validateCourtsEnabled(CLUB_ID);
+    }
+
+    private void stubCourt() {
+        when(courtRepository.findById(COURT_ID)).thenReturn(Optional.of(court(COURT_ID, COURT_NAME)));
+    }
+
+    private Court court(Long courtId, String name) {
+        return Court.builder()
+                .id(courtId)
+                .clubId(CLUB_ID)
+                .name(name)
+                .active(true)
+                .build();
     }
 
     private void stubOwnReservation(Reservation reservation) {

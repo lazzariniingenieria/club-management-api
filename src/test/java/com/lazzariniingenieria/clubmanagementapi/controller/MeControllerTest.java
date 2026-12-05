@@ -141,6 +141,7 @@ class MeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id", is(20)))
                 .andExpect(jsonPath("$[0].courtId", is(3)))
+                .andExpect(jsonPath("$[0].courtName", is("Padel 1")))
                 .andExpect(jsonPath("$[0].source", is("MEMBER")))
                 .andExpect(jsonPath("$[0].date", is("2026-11-10")))
                 .andExpect(jsonPath("$[0].startTime", is("18:00:00")))
@@ -245,8 +246,8 @@ class MeControllerTest {
     }
 
     private OwnReservationResponse ownReservation(ReservationStatus status) {
-        return new OwnReservationResponse(20L, 3L, ReservationSource.MEMBER, LocalDate.parse("2026-11-10"), LocalTime.parse("18:00"),
-                LocalTime.parse("19:00"), status);
+        return new OwnReservationResponse(20L, 3L, "Padel 1", ReservationSource.MEMBER, LocalDate.parse("2026-11-10"),
+                LocalTime.parse("18:00"), LocalTime.parse("19:00"), status);
     }
 
     private String readFixture(String fileName) throws IOException {
