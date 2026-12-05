@@ -61,13 +61,14 @@ public class CourtAvailabilityService {
 
         for (Reservation reservation : occupancy.reservations()) {
             if (reservation.getCourtId().equals(court.getId())) {
-                occupiedSlots.add(new OccupiedSlotResponse(reservation.getStartTime(), reservation.getEndTime()));
+                OccupiedSlotResponse reservedPart = new OccupiedSlotResponse(reservation.getStartTime(), reservation.getEndTime());
+                addPartWithinOpeningHours(occupiedSlots, court, reservedPart);
             }
         }
 
         for (CourtBlock block : occupancy.blocks()) {
             if (block.getCourtId().equals(court.getId())) {
-                addBlockedPartWithinOpeningHours(occupiedSlots, court, blockedPartOfTheDay(block, occupancy.dayStart()));
+                addPartWithinOpeningHours(occupiedSlots, court, blockedPartOfTheDay(block, occupancy.dayStart()));
             }
         }
 
@@ -86,9 +87,9 @@ public class CourtAvailabilityService {
         return new OccupiedSlotResponse(startTime, endTime);
     }
 
-    private void addBlockedPartWithinOpeningHours(List<OccupiedSlotResponse> occupiedSlots, Court court, OccupiedSlotResponse blockedPart) {
-        LocalTime startTime = latest(blockedPart.startTime(), court.getOpeningTime());
-        LocalTime endTime = earliest(blockedPart.endTime(), court.getClosingTime());
+    private void addPartWithinOpeningHours(List<OccupiedSlotResponse> occupiedSlots, Court court, OccupiedSlotResponse occupiedPart) {
+        LocalTime startTime = latest(occupiedPart.startTime(), court.getOpeningTime());
+        LocalTime endTime = earliest(occupiedPart.endTime(), court.getClosingTime());
 
         if (startTime.isBefore(endTime)) {
             occupiedSlots.add(new OccupiedSlotResponse(startTime, endTime));

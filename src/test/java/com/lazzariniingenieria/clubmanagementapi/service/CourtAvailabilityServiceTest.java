@@ -121,6 +121,34 @@ class CourtAvailabilityServiceTest {
     }
 
     @Test
+    void shouldCutAReservationToTheOpeningHoursOfTheCourt() {
+        stubDay(List.of(padelCourt()), List.of(reservation(PADEL_COURT_ID, "07:00", "09:00")), List.of());
+
+        List<CourtAvailabilityResponse> availability = courtAvailabilityService.getAvailability(CLUB_ID, DAY);
+
+        assertThat(availability.get(0).occupiedSlots()).containsExactly(slot("08:00", "09:00"));
+    }
+
+    @Test
+    void shouldIgnoreAReservationEntirelyOutsideTheOpeningHours() {
+        stubDay(List.of(padelCourt()), List.of(reservation(PADEL_COURT_ID, "07:00", "08:00")), List.of());
+
+        List<CourtAvailabilityResponse> availability = courtAvailabilityService.getAvailability(CLUB_ID, DAY);
+
+        assertThat(availability.get(0).occupiedSlots()).isEmpty();
+    }
+
+    @Test
+    void shouldKeepAReservationThatStartedBeforeABlockThatCoversIt() {
+        CourtBlock block = block(LocalDateTime.parse("2026-11-10T09:00:00"), LocalDateTime.parse("2026-11-10T20:00:00"));
+        stubDay(List.of(padelCourt()), List.of(reservation(PADEL_COURT_ID, "10:00", "11:00")), List.of(block));
+
+        List<CourtAvailabilityResponse> availability = courtAvailabilityService.getAvailability(CLUB_ID, DAY);
+
+        assertThat(availability.get(0).occupiedSlots()).containsExactly(slot("09:00", "20:00"), slot("10:00", "11:00"));
+    }
+
+    @Test
     void shouldSortReservationsAndBlocksByStartTime() {
         CourtBlock block = block(LocalDateTime.parse("2026-11-10T10:00:00"), LocalDateTime.parse("2026-11-10T12:00:00"));
         Reservation morning = reservation(PADEL_COURT_ID, "09:00", "10:00");
