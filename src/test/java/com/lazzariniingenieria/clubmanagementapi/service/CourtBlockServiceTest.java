@@ -161,7 +161,7 @@ class CourtBlockServiceTest {
     @Test
     void shouldListTheReservationsTheBlockWouldCancel() {
         ReservationResponse affected = new ReservationResponse(45L, COURT_ID, 10L, null, null, null, null, null, null, null, null, null,
-                null, null);
+                null, null, null, null);
         when(courtRepository.existsByIdAndClubId(COURT_ID, CLUB_ID)).thenReturn(true);
         when(reservationService.listReservationsAffectedByBlock(COURT_ID, STARTS_AT, ENDS_AT)).thenReturn(List.of(affected));
 

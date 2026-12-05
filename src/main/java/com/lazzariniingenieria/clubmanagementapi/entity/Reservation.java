@@ -68,4 +68,10 @@ public class Reservation {
 
     @Column(name = "cancelled_by_user_id")
     private Long cancelledByUserId;
+
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+
+    @Column(name = "reviewed_by_user_id")
+    private Long reviewedByUserId;
 }

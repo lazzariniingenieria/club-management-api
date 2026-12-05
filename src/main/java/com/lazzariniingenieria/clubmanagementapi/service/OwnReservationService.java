@@ -15,8 +15,10 @@ import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapper;
 import com.lazzariniingenieria.clubmanagementapi.repository.ReservationRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -25,6 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class OwnReservationService {
+
+    private static final int SLOT_STEP_MINUTES = 30;
+    private static final List<Long> ALLOWED_DURATIONS_IN_MINUTES = List.of(60L, 90L, 120L);
 
     private final ReservationService reservationService;
     private final ReservationRepository reservationRepository;
@@ -46,9 +51,10 @@ public class OwnReservationService {
     @Transactional
     public OwnReservationResponse createOwnReservation(AuthenticatedUser currentUser, CreateOwnReservationRequest request) {
         Long memberId = linkedMemberResolver.linkedMemberIdOf(currentUser);
+        validateFitsTheSlotGrid(request);
         CreateReservationRequest reservation = new CreateReservationRequest(request.courtId(), memberId, request.date(),
                 request.startTime(), request.endTime());
-        ReservationCreatedResponse created = reservationService.createReservation(currentUser, reservation);
+        ReservationCreatedResponse created = reservationService.requestReservation(currentUser, reservation);
 
         return reservationMapper.toOwnResponse(created.reservation());
     }
@@ -63,6 +69,26 @@ public class OwnReservationService {
         ReservationResponse cancelled = reservationService.cancelReservation(currentUser, reservationId);
 
         return reservationMapper.toOwnResponse(cancelled);
+    }
+
+    private void validateFitsTheSlotGrid(CreateOwnReservationRequest request) {
+        boolean onTheGrid = isOnTheGrid(request.startTime()) && isOnTheGrid(request.endTime());
+
+        if (!onTheGrid) {
+            throw new InvalidReservationException("reservation must start and end on a 30-minute mark");
+        }
+
+        long durationInMinutes = Duration.between(request.startTime(), request.endTime()).toMinutes();
+
+        if (!ALLOWED_DURATIONS_IN_MINUTES.contains(durationInMinutes)) {
+            throw new InvalidReservationException("reservation must last 60, 90 or 120 minutes");
+        }
+    }
+
+    private boolean isOnTheGrid(LocalTime time) {
+        boolean wholeMinute = time.getSecond() == 0 && time.getNano() == 0;
+
+        return wholeMinute && time.getMinute() % SLOT_STEP_MINUTES == 0;
     }
 
     private void validateCancellableByTheMember(Reservation reservation) {

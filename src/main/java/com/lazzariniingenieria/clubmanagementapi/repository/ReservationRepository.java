@@ -21,6 +21,9 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     List<Reservation> findByCourtIdAndStatusAndDateBetweenOrderByDateAscStartTimeAsc(Long courtId, ReservationStatus status,
             LocalDate from, LocalDate to);
 
+    List<Reservation> findByCourtIdInAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(Collection<Long> courtIds,
+            ReservationStatus status, LocalDate date);
+
     Optional<Reservation> findByIdAndMemberId(Long id, Long memberId);
 
     List<Reservation> findByMemberIdAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(Long memberId, LocalDate date);

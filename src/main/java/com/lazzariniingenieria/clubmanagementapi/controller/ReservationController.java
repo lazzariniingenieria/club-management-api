@@ -44,6 +44,29 @@ public class ReservationController {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/pending")
+    public ResponseEntity<List<ReservationResponse>> listPending(@AuthenticationPrincipal AuthenticatedUser currentUser) {
+        List<ReservationResponse> response = reservationService.listPendingReservations(currentUser.clubId());
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PatchMapping("/{reservationId}/approve")
+    public ResponseEntity<ReservationCreatedResponse> approve(@AuthenticationPrincipal AuthenticatedUser currentUser,
+                                                              @PathVariable Long reservationId) {
+        ReservationCreatedResponse response = reservationService.approveReservation(currentUser, reservationId);
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PatchMapping("/{reservationId}/reject")
+    public ResponseEntity<ReservationResponse> reject(@AuthenticationPrincipal AuthenticatedUser currentUser,
+                                                      @PathVariable Long reservationId) {
+        ReservationResponse response = reservationService.rejectReservation(currentUser, reservationId);
+
+        return ResponseEntity.ok(response);
+    }
+
     @PatchMapping("/{reservationId}/cancel")
     public ResponseEntity<ReservationResponse> cancel(@AuthenticationPrincipal AuthenticatedUser currentUser,
                                                       @PathVariable Long reservationId) {

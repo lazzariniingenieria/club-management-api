@@ -36,6 +36,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -105,25 +107,56 @@ class OwnReservationServiceTest {
     }
 
     @Test
-    void shouldBookInTheNameOfTheMemberOfTheToken() {
-        when(reservationService.createReservation(any(), any())).thenReturn(createdResponse());
+    void shouldRequestTheReservationInTheNameOfTheMemberOfTheToken() {
+        when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
 
         ownReservationService.createOwnReservation(MEMBER_USER, CREATE_REQUEST);
 
         ArgumentCaptor<CreateReservationRequest> requestCaptor = ArgumentCaptor.forClass(CreateReservationRequest.class);
-        verify(reservationService).createReservation(any(), requestCaptor.capture());
+        verify(reservationService).requestReservation(any(), requestCaptor.capture());
         assertThat(requestCaptor.getValue()).isEqualTo(new CreateReservationRequest(COURT_ID, MEMBER_ID, TOMORROW,
                 LocalTime.parse("18:00"), LocalTime.parse("19:00")));
+        verify(reservationService, never()).createReservation(any(), any());
     }
 
     @Test
-    void shouldReturnTheCreatedReservationWithoutTheAuditOfWhoCreatedIt() {
-        when(reservationService.createReservation(any(), any())).thenReturn(createdResponse());
+    void shouldReturnThePendingReservationWithoutTheAuditOfWhoCreatedIt() {
+        when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
 
         OwnReservationResponse response = ownReservationService.createOwnReservation(MEMBER_USER, CREATE_REQUEST);
 
         assertThat(response).isEqualTo(new OwnReservationResponse(RESERVATION_ID, COURT_ID, ReservationSource.MEMBER, TOMORROW,
-                LocalTime.parse("18:00"), LocalTime.parse("19:00"), ReservationStatus.CONFIRMED));
+                LocalTime.parse("18:00"), LocalTime.parse("19:00"), ReservationStatus.PENDING));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"18:00-19:00", "18:00-19:30", "18:30-20:30"})
+    void shouldAcceptEveryAllowedDurationOnTheHalfHourGrid(String range) {
+        when(reservationService.requestReservation(any(), any())).thenReturn(requestedResponse());
+
+        ownReservationService.createOwnReservation(MEMBER_USER, ownRequest(range));
+
+        verify(reservationService).requestReservation(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"18:15-19:15", "18:00-19:10", "18:00:30-19:00:30"})
+    void shouldRejectAReservationOffTheHalfHourGrid(String range) {
+        assertThatThrownBy(() -> ownReservationService.createOwnReservation(MEMBER_USER, ownRequest(range)))
+                .isInstanceOf(InvalidReservationException.class)
+                .hasMessage("reservation must start and end on a 30-minute mark");
+
+        verifyNoInteractions(reservationService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"18:00-18:30", "18:00-20:30", "19:00-18:00"})
+    void shouldRejectADurationOtherThanOneHourOneAndAHalfOrTwo(String range) {
+        assertThatThrownBy(() -> ownReservationService.createOwnReservation(MEMBER_USER, ownRequest(range)))
+                .isInstanceOf(InvalidReservationException.class)
+                .hasMessage("reservation must last 60, 90 or 120 minutes");
+
+        verifyNoInteractions(reservationService);
     }
 
     @Test
@@ -187,6 +220,18 @@ class OwnReservationServiceTest {
     }
 
     @Test
+    void shouldLetTheMemberWithdrawAPendingReservation() {
+        Reservation pending = reservation(ReservationSource.MEMBER, TOMORROW, "18:00");
+        pending.setStatus(ReservationStatus.PENDING);
+        stubOwnReservation(pending);
+        when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
+
+        OwnReservationResponse response = ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID);
+
+        assertThat(response.status()).isEqualTo(ReservationStatus.CANCELLED);
+    }
+
+    @Test
     void shouldReportAnAlreadyCancelledReservationBeforeItsStart() {
         Reservation cancelled = reservation(ReservationSource.MEMBER, TODAY, "08:00");
         cancelled.setStatus(ReservationStatus.CANCELLED);
@@ -230,8 +275,16 @@ class OwnReservationServiceTest {
                 .build();
     }
 
-    private ReservationCreatedResponse createdResponse() {
-        ReservationResponse reservation = reservationResponse(ReservationStatus.CONFIRMED);
+    private CreateOwnReservationRequest ownRequest(String range) {
+        String[] startAndEnd = range.split("-");
+        LocalTime startTime = LocalTime.parse(startAndEnd[0]);
+        LocalTime endTime = LocalTime.parse(startAndEnd[1]);
+
+        return new CreateOwnReservationRequest(COURT_ID, TOMORROW, startTime, endTime);
+    }
+
+    private ReservationCreatedResponse requestedResponse() {
+        ReservationResponse reservation = reservationResponse(ReservationStatus.PENDING);
 
         return new ReservationCreatedResponse(reservation, 0);
     }
@@ -242,6 +295,7 @@ class OwnReservationServiceTest {
 
     private ReservationResponse reservationResponse(ReservationStatus status) {
         return new ReservationResponse(RESERVATION_ID, COURT_ID, MEMBER_ID, ReservationSource.MEMBER, null, null, TOMORROW,
-                LocalTime.parse("18:00"), LocalTime.parse("19:00"), status, Instant.parse("2026-11-09T12:00:00Z"), 3L, null, null);
+                LocalTime.parse("18:00"), LocalTime.parse("19:00"), status, Instant.parse("2026-11-09T12:00:00Z"), 3L, null, null, null,
+                null);
     }
 }

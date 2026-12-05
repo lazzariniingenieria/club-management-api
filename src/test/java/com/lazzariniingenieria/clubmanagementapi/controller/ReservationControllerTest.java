@@ -26,6 +26,7 @@ import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundExcepti
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationAlreadyCancelledException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.ReservationSlotTakenException;
+import com.lazzariniingenieria.clubmanagementapi.exception.ReservationStatusConflictException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
 import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
@@ -230,6 +231,71 @@ class ReservationControllerTest {
     }
 
     @Test
+    void shouldListThePendingReservations() throws Exception {
+        when(reservationService.listPendingReservations(CLUB_ID)).thenReturn(List.of(reservationResponse(ReservationStatus.PENDING)));
+
+        mockMvc.perform(get("/api/reservations/pending").with(asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id", is(20)))
+                .andExpect(jsonPath("$[0].status", is("PENDING")));
+    }
+
+    @Test
+    void shouldApproveAPendingReservationWarningHowManyDaysTheMemberIsOverdue() throws Exception {
+        when(reservationService.approveReservation(any(AuthenticatedUser.class), eq(RESERVATION_ID)))
+                .thenReturn(new ReservationCreatedResponse(reservationResponse(ReservationStatus.CONFIRMED), 39));
+
+        mockMvc.perform(patch("/api/reservations/{reservationId}/approve", RESERVATION_ID).with(asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("CONFIRMED")))
+                .andExpect(jsonPath("$.memberDaysOverdue", is(39)));
+    }
+
+    @Test
+    void shouldReturnConflictWhenApprovingAReservationThatIsNotPending() throws Exception {
+        when(reservationService.approveReservation(any(AuthenticatedUser.class), eq(RESERVATION_ID)))
+                .thenThrow(new ReservationStatusConflictException("Reservation 20 is not pending"));
+
+        mockMvc.perform(patch("/api/reservations/{reservationId}/approve", RESERVATION_ID).with(asAdmin()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", is("Reservation 20 is not pending")));
+    }
+
+    @Test
+    void shouldRejectAPendingReservation() throws Exception {
+        when(reservationService.rejectReservation(any(AuthenticatedUser.class), eq(RESERVATION_ID)))
+                .thenReturn(reservationResponse(ReservationStatus.REJECTED));
+
+        mockMvc.perform(patch("/api/reservations/{reservationId}/reject", RESERVATION_ID).with(asSuperAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("REJECTED")));
+    }
+
+    @Test
+    void shouldReturnForbiddenWhenMemberListsPendingReservations() throws Exception {
+        mockMvc.perform(get("/api/reservations/pending").with(asMember()))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(reservationService);
+    }
+
+    @Test
+    void shouldReturnForbiddenWhenMemberApprovesAReservation() throws Exception {
+        mockMvc.perform(patch("/api/reservations/{reservationId}/approve", RESERVATION_ID).with(asMember()))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(reservationService);
+    }
+
+    @Test
+    void shouldReturnForbiddenWhenMemberRejectsAReservation() throws Exception {
+        mockMvc.perform(patch("/api/reservations/{reservationId}/reject", RESERVATION_ID).with(asMember()))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(reservationService);
+    }
+
+    @Test
     void shouldReturnForbiddenWhenRequesterIsMember() throws Exception {
         mockMvc.perform(get("/api/reservations").with(asMember()).param("date", "2026-11-09"))
                 .andExpect(status().isForbidden());
@@ -243,13 +309,13 @@ class ReservationControllerTest {
 
     private ReservationResponse reservationResponse(ReservationStatus status) {
         return new ReservationResponse(RESERVATION_ID, COURT_ID, 10L, ReservationSource.MEMBER, null, null, DATE, LocalTime.of(22, 0),
-                LocalTime.of(23, 0), status, Instant.parse("2026-11-09T12:00:00Z"), 2L, null, null);
+                LocalTime.of(23, 0), status, Instant.parse("2026-11-09T12:00:00Z"), 2L, null, null, null, null);
     }
 
     private ReservationResponse activityOccurrenceResponse() {
         return new ReservationResponse(RESERVATION_ID, COURT_ID, null, ReservationSource.ACTIVITY, 30L, "Escuela de tenis", DATE,
                 LocalTime.of(17, 0), LocalTime.of(18, 0), ReservationStatus.CONFIRMED, Instant.parse("2026-11-09T12:00:00Z"), 2L, null,
-                null);
+                null, null, null);
     }
 
     private RequestPostProcessor asSuperAdmin() {
