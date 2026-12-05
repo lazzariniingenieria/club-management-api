@@ -620,6 +620,38 @@ class PaymentServiceTest {
     }
 
     @Test
+    void shouldListTheOwnUnpaidMonthsAfterTheMostRecentPeriodCovered() {
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")), payment(MEMBER_ID, LocalDate.parse("2026-08-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.unpaidPeriods()).containsExactly(LocalDate.parse("2026-10-01"), LocalDate.parse("2026-11-01"));
+    }
+
+    @Test
+    void shouldListNoOwnUnpaidMonthWhenTheCurrentMonthIsPaid() {
+        stubLinkedMember();
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.unpaidPeriods()).isEmpty();
+    }
+
+    @Test
+    void shouldListNoOwnUnpaidMonthWhenTheMemberIsInactive() {
+        Member inactiveMember = member(MEMBER_ID, null);
+        inactiveMember.setStatus(MemberStatus.INACTIVE);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(inactiveMember));
+        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")));
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.unpaidPeriods()).isEmpty();
+    }
+
+    @Test
     void shouldReportNoLastPeriodCoveredWhenTheMemberNeverPaid() {
         stubLinkedMember();
         stubOwnPayments();

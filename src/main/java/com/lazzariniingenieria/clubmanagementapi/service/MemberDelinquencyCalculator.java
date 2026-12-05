@@ -27,12 +27,28 @@ public class MemberDelinquencyCalculator {
     }
 
     public long daysOverdue(Member member, LocalDate lastPeriodCovered) {
-        LocalDate coverageStart = lastPeriodCovered != null
-                ? lastPeriodCovered.plusMonths(1)
-                : member.getJoinedAt().withDayOfMonth(1);
+        LocalDate coverageStart = coverageStart(member, lastPeriodCovered);
         long daysSinceCoverageEnded = ChronoUnit.DAYS.between(coverageStart, LocalDate.now(clubClock));
 
         return Math.max(0, daysSinceCoverageEnded);
+    }
+
+    public List<LocalDate> unpaidPeriods(Member member, LocalDate lastPeriodCovered) {
+        List<LocalDate> unpaidPeriods = new ArrayList<>();
+
+        if (daysOverdue(member, lastPeriodCovered) == 0) {
+            return unpaidPeriods;
+        }
+
+        LocalDate currentPeriod = LocalDate.now(clubClock).withDayOfMonth(1);
+        LocalDate period = coverageStart(member, lastPeriodCovered);
+
+        while (!period.isAfter(currentPeriod)) {
+            unpaidPeriods.add(period);
+            period = period.plusMonths(1);
+        }
+
+        return unpaidPeriods;
     }
 
     public Map<Long, LocalDate> lastPaidPeriods(List<Member> members) {
@@ -53,5 +69,13 @@ public class MemberDelinquencyCalculator {
         }
 
         return lastPaidPeriods;
+    }
+
+    private LocalDate coverageStart(Member member, LocalDate lastPeriodCovered) {
+        if (lastPeriodCovered != null) {
+            return lastPeriodCovered.plusMonths(1);
+        }
+
+        return member.getJoinedAt().withDayOfMonth(1);
     }
 }
