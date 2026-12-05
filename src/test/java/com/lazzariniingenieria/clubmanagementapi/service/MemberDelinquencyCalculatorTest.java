@@ -75,6 +75,54 @@ class MemberDelinquencyCalculatorTest {
     }
 
     @Test
+    void shouldListEveryUnpaidMonthUpToTheCurrentOneOfTheClub() {
+        MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, NOVEMBER_9);
+
+        List<LocalDate> unpaidPeriods = calculator.unpaidPeriods(member(), LocalDate.parse("2026-08-01"));
+
+        assertThat(unpaidPeriods).containsExactly(LocalDate.parse("2026-09-01"), LocalDate.parse("2026-10-01"),
+                LocalDate.parse("2026-11-01"));
+    }
+
+    @Test
+    void shouldListTheMonthsSinceJoiningForAMemberWhoNeverPaid() {
+        MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, NOVEMBER_9);
+
+        List<LocalDate> unpaidPeriods = calculator.unpaidPeriods(member(), null);
+
+        assertThat(unpaidPeriods).containsExactly(LocalDate.parse("2026-10-01"), LocalDate.parse("2026-11-01"));
+    }
+
+    @Test
+    void shouldListNoUnpaidMonthWhenTheCurrentMonthIsPaid() {
+        MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, NOVEMBER_9);
+
+        List<LocalDate> unpaidPeriods = calculator.unpaidPeriods(member(), LocalDate.parse("2026-11-01"));
+
+        assertThat(unpaidPeriods).isEmpty();
+    }
+
+    @Test
+    void shouldListNoUnpaidMonthOnTheFirstDayOfTheMonthAfterTheLastPaidOne() {
+        Clock firstOfNovemberInTheClub = Clock.fixed(Instant.parse("2026-11-01T15:00:00Z"), CLUB_TIME_ZONE);
+        MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, firstOfNovemberInTheClub);
+
+        List<LocalDate> unpaidPeriods = calculator.unpaidPeriods(member(), LocalDate.parse("2026-10-01"));
+
+        assertThat(unpaidPeriods).isEmpty();
+    }
+
+    @Test
+    void shouldListTheUnpaidMonthsOnTheCalendarOfTheClubAndNotOfTheServer() {
+        Clock lateOnNovember30InTheClub = Clock.fixed(Instant.parse("2026-12-01T01:00:00Z"), CLUB_TIME_ZONE);
+        MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, lateOnNovember30InTheClub);
+
+        List<LocalDate> unpaidPeriods = calculator.unpaidPeriods(member(), LocalDate.parse("2026-10-01"));
+
+        assertThat(unpaidPeriods).containsExactly(LocalDate.parse("2026-11-01"));
+    }
+
+    @Test
     void shouldLookUpTheLastPaidPeriodOfASingleMember() {
         MemberDelinquencyCalculator calculator = new MemberDelinquencyCalculator(paymentRepository, NOVEMBER_9);
         when(paymentRepository.findLastPaidPeriodByMemberIds(List.of(MEMBER_ID))).thenReturn(List.of(lastPaidPeriod("2026-10-01")));

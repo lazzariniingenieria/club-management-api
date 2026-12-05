@@ -64,6 +64,8 @@ class MeControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lastPeriodCovered", is("2026-07-01")))
                 .andExpect(jsonPath("$.daysOverdue", is(12)))
+                .andExpect(jsonPath("$.unpaidPeriods.length()", is(1)))
+                .andExpect(jsonPath("$.unpaidPeriods[0]", is("2026-08-01")))
                 .andExpect(jsonPath("$.payments.length()", is(1)))
                 .andExpect(jsonPath("$.payments[0].id", is(10)))
                 .andExpect(jsonPath("$.payments[0].amount", is(15000.00)))
@@ -113,7 +115,7 @@ class MeControllerTest {
         OwnPaymentResponse payment = new OwnPaymentResponse(10L, new BigDecimal("15000.00"), Instant.parse("2026-07-03T14:00:00Z"),
                 LocalDate.parse("2026-07-01"), PaymentMethod.CASH);
 
-        return new OwnPaymentsResponse(LocalDate.parse("2026-07-01"), 12, List.of(payment));
+        return new OwnPaymentsResponse(LocalDate.parse("2026-07-01"), 12, List.of(LocalDate.parse("2026-08-01")), List.of(payment));
     }
 
     private RequestPostProcessor authenticatedAs(AuthenticatedUser principal) {

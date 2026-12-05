@@ -128,9 +128,10 @@ public class PaymentService {
         List<Payment> payments = paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(memberId);
         LocalDate lastPeriodCovered = payments.isEmpty() ? null : payments.getFirst().getPeriodCovered();
         long daysOverdue = ownDaysOverdue(member, lastPeriodCovered);
+        List<LocalDate> unpaidPeriods = ownUnpaidPeriods(member, lastPeriodCovered);
         List<OwnPaymentResponse> ownPayments = paymentMapper.toOwnPaymentResponseList(payments);
 
-        return new OwnPaymentsResponse(lastPeriodCovered, daysOverdue, ownPayments);
+        return new OwnPaymentsResponse(lastPeriodCovered, daysOverdue, unpaidPeriods, ownPayments);
     }
 
     private long ownDaysOverdue(Member member, LocalDate lastPeriodCovered) {
@@ -139,6 +140,14 @@ public class PaymentService {
         }
 
         return memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
+    }
+
+    private List<LocalDate> ownUnpaidPeriods(Member member, LocalDate lastPeriodCovered) {
+        if (member.getStatus() != MemberStatus.ACTIVE) {
+            return List.of();
+        }
+
+        return memberDelinquencyCalculator.unpaidPeriods(member, lastPeriodCovered);
     }
 
     private Long linkedMemberIdOrThrow(AuthenticatedUser currentUser) {
