@@ -234,6 +234,15 @@ class MeControllerTest {
     }
 
     @Test
+    void shouldRejectTheCourtAvailabilityWithAMalformedDate() throws Exception {
+        mockMvc.perform(get("/api/me/courts/availability").param("date", "10/11/2026").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0]", is("date: invalid value")));
+
+        verify(courtAvailabilityService, never()).getAvailability(any(), any());
+    }
+
+    @Test
     void shouldReturnUnauthorizedWhenBookingWithoutAuthentication() throws Exception {
         String requestBody = readFixture("create-own-reservation-request-valid.json");
 

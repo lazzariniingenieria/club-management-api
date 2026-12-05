@@ -262,6 +262,17 @@ class OwnReservationServiceTest {
     }
 
     @Test
+    void shouldRejectCancellingAReservationThatStartsRightNow() {
+        stubOwnReservation(reservation(ReservationSource.MEMBER, TODAY, "18:30"));
+
+        assertThatThrownBy(() -> ownReservationService.cancelOwnReservation(MEMBER_USER, RESERVATION_ID))
+                .isInstanceOf(InvalidReservationException.class)
+                .hasMessage("reservation 20 has already started");
+
+        verify(reservationService, never()).cancelReservation(any(), any());
+    }
+
+    @Test
     void shouldAllowCancellingAReservationThatStartsLaterToday() {
         stubOwnReservation(reservation(ReservationSource.MEMBER, TODAY, "19:00"));
         when(reservationService.cancelReservation(MEMBER_USER, RESERVATION_ID)).thenReturn(cancelledResponse());
