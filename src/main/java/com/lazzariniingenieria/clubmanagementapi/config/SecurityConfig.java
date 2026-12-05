@@ -42,6 +42,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/members/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/family-groups/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/payments/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/clubs/me").hasAnyRole("SUPER_ADMIN", "ADMIN", "MEMBER")
                 .requestMatchers("/api/clubs/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/courts/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/reservations/**").hasAnyRole("SUPER_ADMIN", "ADMIN")

@@ -89,9 +89,12 @@ class ClubControllerTest {
     }
 
     @Test
-    void shouldReturnForbiddenWhenMemberRequestsClub() throws Exception {
+    void shouldReturnTheClubWhenMemberRequestsItToKnowIfCourtsAreEnabled() throws Exception {
+        when(clubService.getClub(CLUB_ID)).thenReturn(clubResponse(new BigDecimal("15000.00")));
+
         mockMvc.perform(get("/api/clubs/me").with(asMember()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.courtsEnabled", is(true)));
     }
 
     @Test
