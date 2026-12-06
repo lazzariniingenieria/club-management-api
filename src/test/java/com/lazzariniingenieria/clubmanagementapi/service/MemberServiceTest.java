@@ -473,6 +473,17 @@ class MemberServiceTest {
     }
 
     @Test
+    void shouldRejectThePendingReservationsWhenDeactivatingTheMember() {
+        Member existingMember = member(PREVIOUS_ACTOR_ID);
+        when(memberRepository.findByIdAndClubIdForUpdate(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));
+        when(memberRepository.save(existingMember)).thenReturn(existingMember);
+
+        memberService.deactivateMember(CURRENT_USER, MEMBER_ID);
+
+        verify(reservationService).rejectPendingReservationsOfMember(CURRENT_USER, MEMBER_ID);
+    }
+
+    @Test
     void shouldDeactivateTheRecurringSlotsWhenDeactivatingTheMember() {
         Member existingMember = member(PREVIOUS_ACTOR_ID);
         when(memberRepository.findByIdAndClubIdForUpdate(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(existingMember));

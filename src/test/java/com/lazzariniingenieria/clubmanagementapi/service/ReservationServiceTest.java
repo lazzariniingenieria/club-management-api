@@ -379,6 +379,47 @@ class ReservationServiceTest {
     }
 
     @Test
+    void shouldRejectThePendingReservationsOfTheCourt() {
+        Reservation earlierToday = pendingReservation("18:00", "19:00");
+        Reservation laterToday = pendingReservation("21:00", "22:00");
+        when(reservationRepository.findByCourtIdAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(COURT_ID,
+                ReservationStatus.PENDING, TODAY)).thenReturn(List.of(earlierToday, laterToday));
+
+        int rejected = reservationService.rejectPendingReservationsOfCourt(CURRENT_USER, COURT_ID);
+
+        assertThat(rejected).isEqualTo(2);
+        assertThat(earlierToday.getStatus()).isEqualTo(ReservationStatus.REJECTED);
+        assertThat(laterToday.getStatus()).isEqualTo(ReservationStatus.REJECTED);
+        assertThat(laterToday.getReviewedAt()).isEqualTo(NOW);
+        assertThat(laterToday.getReviewedByUserId()).isEqualTo(ACTING_USER_ID);
+        verify(reservationRepository).saveAll(List.of(earlierToday, laterToday));
+    }
+
+    @Test
+    void shouldRejectThePendingReservationsOfTheMember() {
+        Reservation pending = pendingReservation("21:00", "22:00");
+        when(reservationRepository.findByMemberIdAndStatusAndDateGreaterThanEqual(MEMBER_ID, ReservationStatus.PENDING, TODAY))
+                .thenReturn(List.of(pending));
+
+        int rejected = reservationService.rejectPendingReservationsOfMember(CURRENT_USER, MEMBER_ID);
+
+        assertThat(rejected).isEqualTo(1);
+        assertThat(pending.getStatus()).isEqualTo(ReservationStatus.REJECTED);
+        assertThat(pending.getReviewedByUserId()).isEqualTo(ACTING_USER_ID);
+        verify(reservationRepository).saveAll(List.of(pending));
+    }
+
+    @Test
+    void shouldRejectNothingWhenTheMemberHasNoPendingReservations() {
+        when(reservationRepository.findByMemberIdAndStatusAndDateGreaterThanEqual(MEMBER_ID, ReservationStatus.PENDING, TODAY))
+                .thenReturn(List.of());
+
+        int rejected = reservationService.rejectPendingReservationsOfMember(CURRENT_USER, MEMBER_ID);
+
+        assertThat(rejected).isZero();
+    }
+
+    @Test
     void shouldCancelOnlyTheUpcomingReservationsOfTheRecurringSlot() {
         Reservation earlierToday = reservation("18:00", "19:00");
         Reservation nextWeek = reservation("18:00", "19:00");
@@ -792,6 +833,13 @@ class ReservationServiceTest {
                 .createdAt(NOW)
                 .createdByUserId(ACTING_USER_ID)
                 .build();
+    }
+
+    private Reservation pendingReservation(String startTime, String endTime) {
+        Reservation reservation = reservation(startTime, endTime);
+        reservation.setStatus(ReservationStatus.PENDING);
+
+        return reservation;
     }
 
     private Reservation withId(Reservation reservation) {

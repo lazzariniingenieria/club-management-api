@@ -151,6 +151,26 @@ public class ReservationService {
         return cancelledCount;
     }
 
+    public int rejectPendingReservationsOfCourt(AuthenticatedUser currentUser, Long courtId) {
+        List<Reservation> pending = reservationRepository.findByCourtIdAndStatusAndDateGreaterThanEqualOrderByDateAscStartTimeAsc(
+                courtId, ReservationStatus.PENDING, LocalDate.now(clubClock));
+        rejectAll(currentUser, pending);
+        log.info("Rejected {} pending reservation(s) of courtId={} in clubId={} by userAccountId={}", pending.size(), courtId,
+                currentUser.clubId(), currentUser.userAccountId());
+
+        return pending.size();
+    }
+
+    public int rejectPendingReservationsOfMember(AuthenticatedUser currentUser, Long memberId) {
+        List<Reservation> pending = reservationRepository.findByMemberIdAndStatusAndDateGreaterThanEqual(memberId,
+                ReservationStatus.PENDING, LocalDate.now(clubClock));
+        rejectAll(currentUser, pending);
+        log.info("Rejected {} pending reservation(s) of memberId={} in clubId={} by userAccountId={}", pending.size(), memberId,
+                currentUser.clubId(), currentUser.userAccountId());
+
+        return pending.size();
+    }
+
     public int cancelUpcomingReservationsOfRecurringSlot(AuthenticatedUser currentUser, Long recurringSlotId) {
         List<Reservation> fromToday = reservationRepository.findByRecurringSlotIdAndStatusAndDateGreaterThanEqual(recurringSlotId,
                 ReservationStatus.CONFIRMED, LocalDate.now(clubClock));
@@ -274,6 +294,14 @@ public class ReservationService {
         reservationRepository.saveAll(upcoming);
 
         return upcoming.size();
+    }
+
+    private void rejectAll(AuthenticatedUser currentUser, List<Reservation> pending) {
+        for (Reservation reservation : pending) {
+            markReviewed(currentUser, reservation, ReservationStatus.REJECTED);
+        }
+
+        reservationRepository.saveAll(pending);
     }
 
     private List<Reservation> upcomingReservationsOverlapping(Long courtId, LocalDateTime startsAt, LocalDateTime endsAt) {
