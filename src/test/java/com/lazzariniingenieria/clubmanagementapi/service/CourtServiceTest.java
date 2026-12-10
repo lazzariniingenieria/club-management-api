@@ -230,6 +230,17 @@ class CourtServiceTest {
     }
 
     @Test
+    void shouldRejectThePendingReservationsWhenDeactivatingTheCourt() {
+        Court existingCourt = court(PREVIOUS_ACTOR_ID);
+        when(courtRepository.findByIdAndClubIdForUpdate(COURT_ID, CLUB_ID)).thenReturn(Optional.of(existingCourt));
+        when(courtRepository.save(existingCourt)).thenReturn(existingCourt);
+
+        courtService.deactivateCourt(CURRENT_USER, COURT_ID);
+
+        verify(reservationService).rejectPendingReservationsOfCourt(CURRENT_USER, COURT_ID);
+    }
+
+    @Test
     void shouldDeactivateTheRecurringSlotsWhenDeactivatingTheCourt() {
         Court existingCourt = court(PREVIOUS_ACTOR_ID);
         when(courtRepository.findByIdAndClubIdForUpdate(COURT_ID, CLUB_ID)).thenReturn(Optional.of(existingCourt));

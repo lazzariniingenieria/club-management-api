@@ -83,9 +83,11 @@ public class CourtService {
         Court court = lockCourtOrThrow(currentUser.clubId(), courtId);
         Court savedCourt = saveActive(currentUser, court, false);
         int cancelledReservations = reservationService.cancelUpcomingReservationsOfCourt(currentUser, courtId);
+        int rejectedRequests = reservationService.rejectPendingReservationsOfCourt(currentUser, courtId);
         int deactivatedRecurringSlots = recurringSlotService.deactivateRecurringSlotsOfCourt(currentUser, courtId);
-        log.info("Deactivated court courtId={} for clubId={}, cancelling {} upcoming reservation(s) and {} recurring slot(s)", courtId,
-                currentUser.clubId(), cancelledReservations, deactivatedRecurringSlots);
+        log.info("Deactivated court courtId={} for clubId={}, cancelling {} upcoming reservation(s), rejecting {} pending one(s) and "
+                + "deactivating {} recurring slot(s)", courtId, currentUser.clubId(), cancelledReservations, rejectedRequests,
+                deactivatedRecurringSlots);
 
         return courtMapper.toResponse(savedCourt);
     }

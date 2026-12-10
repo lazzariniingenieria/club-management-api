@@ -123,10 +123,12 @@ public class MemberService {
 
         Member savedMember = memberRepository.save(member);
         int cancelledReservations = reservationService.cancelUpcomingReservationsOfMember(currentUser, memberId);
+        int rejectedRequests = reservationService.rejectPendingReservationsOfMember(currentUser, memberId);
         int deactivatedRecurringSlots = recurringSlotService.deactivateRecurringSlotsOfMember(currentUser, memberId);
         memberAccountService.deactivateMemberAccount(currentUser, memberId);
-        log.info("Deactivated member memberId={} for clubId={}, cancelling {} upcoming reservation(s) and {} recurring slot(s)", memberId,
-                clubId, cancelledReservations, deactivatedRecurringSlots);
+        log.info("Deactivated member memberId={} for clubId={}, cancelling {} upcoming reservation(s), rejecting {} pending one(s) and "
+                + "deactivating {} recurring slot(s)", memberId, clubId, cancelledReservations, rejectedRequests,
+                deactivatedRecurringSlots);
 
         return memberMapper.toResponse(savedMember);
     }
