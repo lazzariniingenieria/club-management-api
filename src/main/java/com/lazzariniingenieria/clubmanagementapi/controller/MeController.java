@@ -4,9 +4,11 @@ import com.lazzariniingenieria.clubmanagementapi.dto.CourtAvailabilityRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.CourtAvailabilityResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateOwnReservationRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentsResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnProfileResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnReservationResponse;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.service.CourtAvailabilityService;
+import com.lazzariniingenieria.clubmanagementapi.service.MemberService;
 import com.lazzariniingenieria.clubmanagementapi.service.OwnReservationService;
 import com.lazzariniingenieria.clubmanagementapi.service.PaymentService;
 import jakarta.validation.Valid;
@@ -32,6 +34,14 @@ public class MeController {
     private final PaymentService paymentService;
     private final OwnReservationService ownReservationService;
     private final CourtAvailabilityService courtAvailabilityService;
+    private final MemberService memberService;
+
+    @GetMapping
+    public ResponseEntity<OwnProfileResponse> getOwnProfile(@AuthenticationPrincipal AuthenticatedUser currentUser) {
+        OwnProfileResponse response = memberService.getOwnProfile(currentUser);
+
+        return ResponseEntity.ok(response);
+    }
 
     @GetMapping("/payments")
     public ResponseEntity<OwnPaymentsResponse> getOwnPayments(@AuthenticationPrincipal AuthenticatedUser currentUser) {

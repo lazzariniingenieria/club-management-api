@@ -1,6 +1,7 @@
 package com.lazzariniingenieria.clubmanagementapi.controller;
 
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,9 +16,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.lazzariniingenieria.clubmanagementapi.config.SecurityConfig;
 import com.lazzariniingenieria.clubmanagementapi.dto.CourtAvailabilityResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateOwnReservationRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.FamilyMemberResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OccupiedSlotResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentsResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnProfileResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.OwnReservationResponse;
 import com.lazzariniingenieria.clubmanagementapi.entity.PaymentMethod;
 import com.lazzariniingenieria.clubmanagementapi.entity.ReservationSource;
@@ -30,6 +33,7 @@ import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
 import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
 import com.lazzariniingenieria.clubmanagementapi.service.CourtAvailabilityService;
+import com.lazzariniingenieria.clubmanagementapi.service.MemberService;
 import com.lazzariniingenieria.clubmanagementapi.service.OwnReservationService;
 import com.lazzariniingenieria.clubmanagementapi.service.PaymentService;
 import java.io.IOException;
@@ -75,10 +79,63 @@ class MeControllerTest {
     private CourtAvailabilityService courtAvailabilityService;
 
     @MockitoBean
+    private MemberService memberService;
+
+    @MockitoBean
     private JwtService jwtService;
 
     @MockitoBean
     private AccountSessionService accountSessionService;
+
+    @Test
+    void shouldReturnTheOwnProfileWithTheFamilyGroupWhenRequesterIsAMember() throws Exception {
+        OwnProfileResponse profile = new OwnProfileResponse(MEMBER_ID, "Marcos", "Gomez", "30111222", 4L, "Familia Gomez",
+                List.of(new FamilyMemberResponse(8L, "Lucía", "Gomez")));
+        when(memberService.getOwnProfile(MEMBER_USER)).thenReturn(profile);
+
+        mockMvc.perform(get("/api/me").with(authenticatedAs(MEMBER_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberId", is(7)))
+                .andExpect(jsonPath("$.firstName", is("Marcos")))
+                .andExpect(jsonPath("$.lastName", is("Gomez")))
+                .andExpect(jsonPath("$.dni", is("30111222")))
+                .andExpect(jsonPath("$.familyGroupId", is(4)))
+                .andExpect(jsonPath("$.familyGroupName", is("Familia Gomez")))
+                .andExpect(jsonPath("$.familyMembers.length()", is(1)))
+                .andExpect(jsonPath("$.familyMembers[0].memberId", is(8)))
+                .andExpect(jsonPath("$.familyMembers[0].firstName", is("Lucía")))
+                .andExpect(jsonPath("$.familyMembers[0].lastName", is("Gomez")));
+    }
+
+    @Test
+    void shouldReturnTheOwnProfileWithoutFamilyGroupWhenTheMemberHasNone() throws Exception {
+        OwnProfileResponse profile = new OwnProfileResponse(MEMBER_ID, "Marcos", "Gomez", null, null, null, List.of());
+        when(memberService.getOwnProfile(ADMIN_MEMBER_USER)).thenReturn(profile);
+
+        mockMvc.perform(get("/api/me").with(authenticatedAs(ADMIN_MEMBER_USER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dni", nullValue()))
+                .andExpect(jsonPath("$.familyGroupId", nullValue()))
+                .andExpect(jsonPath("$.familyGroupName", nullValue()))
+                .andExpect(jsonPath("$.familyMembers.length()", is(0)));
+    }
+
+    @Test
+    void shouldReturnNotFoundForTheOwnProfileWhenTheAccountIsNotLinkedToAMember() throws Exception {
+        when(memberService.getOwnProfile(SUPER_ADMIN_USER)).thenThrow(new AccountNotLinkedToMemberException(1L));
+
+        mockMvc.perform(get("/api/me").with(authenticatedAs(SUPER_ADMIN_USER)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message", is("account 1 is not linked to a member")));
+    }
+
+    @Test
+    void shouldReturnUnauthorizedWhenReadingTheOwnProfileWithoutAuthentication() throws Exception {
+        mockMvc.perform(get("/api/me"))
+                .andExpect(status().isUnauthorized());
+
+        verify(memberService, never()).getOwnProfile(any());
+    }
 
     @Test
     void shouldReturnTheOwnPaymentsAndAccountStatusWhenRequesterIsAMember() throws Exception {
