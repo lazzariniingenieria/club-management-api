@@ -11,11 +11,15 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.FamilyMemberResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.MemberResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnProfileResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.FamilyGroup;
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
 import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
+import com.lazzariniingenieria.clubmanagementapi.exception.AccountNotLinkedToMemberException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateMemberNameException;
 import com.lazzariniingenieria.clubmanagementapi.exception.FamilyGroupNotFoundException;
@@ -52,6 +56,8 @@ class MemberServiceTest {
     private static final Instant LAST_NIGHT_OF_THE_MONTH_IN_THE_CLUB = Instant.parse("2026-11-01T01:30:00Z");
     private static final Clock CLUB_CLOCK = Clock.fixed(LAST_NIGHT_OF_THE_MONTH_IN_THE_CLUB, ZoneId.of("America/Argentina/Buenos_Aires"));
     private static final AuthenticatedUser CURRENT_USER = new AuthenticatedUser(ACTING_USER_ID, CLUB_ID, UserRole.ADMIN, null);
+    private static final AuthenticatedUser MEMBER_USER = new AuthenticatedUser(3L, CLUB_ID, UserRole.MEMBER, MEMBER_ID);
+    private static final Long FAMILY_GROUP_ID = 1L;
 
     @Mock
     private MemberRepository memberRepository;
@@ -75,7 +81,7 @@ class MemberServiceTest {
     @BeforeEach
     void setUp() {
         memberService = new MemberService(memberRepository, memberMapper, familyGroupRepository, reservationService, recurringSlotService,
-                memberAccountService, CLUB_CLOCK);
+                memberAccountService, new LinkedMemberResolver(), CLUB_CLOCK);
     }
 
     @Test
@@ -602,6 +608,66 @@ class MemberServiceTest {
 
         assertThatThrownBy(() -> memberService.unassignFamilyGroup(CURRENT_USER, MEMBER_ID))
                 .isInstanceOf(MemberNotFoundException.class);
+    }
+
+    @Test
+    void shouldReturnTheOwnProfileWithTheOtherMembersOfTheFamilyGroup() {
+        Member ownMember = member();
+        Member sister = familyMember(11L, "Lucía");
+        FamilyGroup familyGroup = FamilyGroup.builder()
+                .id(FAMILY_GROUP_ID)
+                .clubId(CLUB_ID)
+                .name("Familia Gomez")
+                .build();
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(ownMember));
+        when(familyGroupRepository.findByIdAndClubId(FAMILY_GROUP_ID, CLUB_ID)).thenReturn(Optional.of(familyGroup));
+        when(memberRepository.findByClubIdAndFamilyGroupIdOrderByLastNameAscFirstNameAsc(CLUB_ID, FAMILY_GROUP_ID))
+                .thenReturn(List.of(sister, ownMember));
+
+        OwnProfileResponse response = memberService.getOwnProfile(MEMBER_USER);
+
+        assertThat(response.memberId()).isEqualTo(MEMBER_ID);
+        assertThat(response.firstName()).isEqualTo("Marcos");
+        assertThat(response.lastName()).isEqualTo("Gomez");
+        assertThat(response.dni()).isEqualTo(DNI);
+        assertThat(response.familyGroupId()).isEqualTo(FAMILY_GROUP_ID);
+        assertThat(response.familyGroupName()).isEqualTo("Familia Gomez");
+        assertThat(response.familyMembers()).containsExactly(new FamilyMemberResponse(11L, "Lucía", "Gomez"));
+    }
+
+    @Test
+    void shouldReturnTheOwnProfileWithoutFamilyGroupWhenTheMemberHasNone() {
+        Member ownMember = member();
+        ownMember.setFamilyGroupId(null);
+        when(memberRepository.findByIdAndClubId(MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(ownMember));
+
+        OwnProfileResponse response = memberService.getOwnProfile(MEMBER_USER);
+
+        assertThat(response.firstName()).isEqualTo("Marcos");
+        assertThat(response.familyGroupId()).isNull();
+        assertThat(response.familyGroupName()).isNull();
+        assertThat(response.familyMembers()).isEmpty();
+        verifyNoInteractions(familyGroupRepository);
+    }
+
+    @Test
+    void shouldRejectTheOwnProfileWhenTheAccountIsNotLinkedToAMember() {
+        assertThatThrownBy(() -> memberService.getOwnProfile(CURRENT_USER))
+                .isInstanceOf(AccountNotLinkedToMemberException.class);
+
+        verifyNoInteractions(memberRepository);
+    }
+
+    private Member familyMember(Long id, String firstName) {
+        return Member.builder()
+                .id(id)
+                .clubId(CLUB_ID)
+                .familyGroupId(FAMILY_GROUP_ID)
+                .firstName(firstName)
+                .lastName("Gomez")
+                .joinedAt(JOINED_AT)
+                .status(MemberStatus.ACTIVE)
+                .build();
     }
 
     private Member member() {

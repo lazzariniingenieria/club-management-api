@@ -33,6 +33,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 
     List<Member> findByClubIdAndFamilyGroupId(Long clubId, Long familyGroupId);
 
+    List<Member> findByClubIdAndFamilyGroupIdOrderByLastNameAscFirstNameAsc(Long clubId, Long familyGroupId);
+
     List<Member> findByClubIdAndIdIn(Long clubId, Collection<Long> ids);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -1,8 +1,11 @@
 package com.lazzariniingenieria.clubmanagementapi.service;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.FamilyMemberResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.MemberResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnProfileResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.FamilyGroup;
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
 import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
@@ -16,6 +19,7 @@ import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +37,7 @@ public class MemberService {
     private final ReservationService reservationService;
     private final RecurringSlotService recurringSlotService;
     private final MemberAccountService memberAccountService;
+    private final LinkedMemberResolver linkedMemberResolver;
     private final Clock clubClock;
 
     public MemberResponse createMember(AuthenticatedUser currentUser, CreateMemberRequest request) {
@@ -83,6 +88,34 @@ public class MemberService {
         Member member = findMemberOrThrow(clubId, memberId);
 
         return memberMapper.toResponse(member);
+    }
+
+    public OwnProfileResponse getOwnProfile(AuthenticatedUser currentUser) {
+        Long clubId = currentUser.clubId();
+        Long memberId = linkedMemberResolver.linkedMemberIdOf(currentUser);
+        Member member = findMemberOrThrow(clubId, memberId);
+        Long familyGroupId = member.getFamilyGroupId();
+
+        if (familyGroupId == null) {
+            return new OwnProfileResponse(memberId, member.getFirstName(), member.getLastName(), member.getDni(), null, null, List.of());
+        }
+
+        FamilyGroup familyGroup = familyGroupRepository
+                .findByIdAndClubId(familyGroupId, clubId)
+                .orElseThrow(() -> new FamilyGroupNotFoundException(familyGroupId));
+        List<Member> groupMembers = memberRepository.findByClubIdAndFamilyGroupIdOrderByLastNameAscFirstNameAsc(clubId, familyGroupId);
+        List<FamilyMemberResponse> familyMembers = new ArrayList<>();
+
+        for (Member groupMember : groupMembers) {
+            boolean isTheMemberItself = groupMember.getId().equals(memberId);
+
+            if (!isTheMemberItself) {
+                familyMembers.add(new FamilyMemberResponse(groupMember.getId(), groupMember.getFirstName(), groupMember.getLastName()));
+            }
+        }
+
+        return new OwnProfileResponse(memberId, member.getFirstName(), member.getLastName(), member.getDni(), familyGroupId,
+                familyGroup.getName(), familyMembers);
     }
 
     @Transactional
