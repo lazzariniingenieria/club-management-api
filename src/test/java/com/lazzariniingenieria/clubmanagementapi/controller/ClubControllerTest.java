@@ -20,6 +20,7 @@ import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.ClubNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
+import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
 import com.lazzariniingenieria.clubmanagementapi.service.ClubService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -54,6 +55,9 @@ class ClubControllerTest {
     @MockitoBean
     private JwtService jwtService;
 
+    @MockitoBean
+    private AccountSessionService accountSessionService;
+
     @Test
     void shouldReturnClubOfTheTokenWhenRequesterIsAdmin() throws Exception {
         when(clubService.getClub(CLUB_ID)).thenReturn(clubResponse(new BigDecimal("15000.00")));
@@ -62,7 +66,9 @@ class ClubControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id", is(1)))
                 .andExpect(jsonPath("$.name", is("Club 1")))
-                .andExpect(jsonPath("$.monthlyFeeAmount", is(15000.00)));
+                .andExpect(jsonPath("$.monthlyFeeAmount", is(15000.00)))
+                .andExpect(jsonPath("$.courtsEnabled", is(true)))
+                .andExpect(jsonPath("$.memberAppEnabled", is(true)));
     }
 
     @Test
@@ -83,9 +89,12 @@ class ClubControllerTest {
     }
 
     @Test
-    void shouldReturnForbiddenWhenMemberRequestsClub() throws Exception {
+    void shouldReturnTheClubWhenMemberRequestsItToKnowIfCourtsAreEnabled() throws Exception {
+        when(clubService.getClub(CLUB_ID)).thenReturn(clubResponse(new BigDecimal("15000.00")));
+
         mockMvc.perform(get("/api/clubs/me").with(asMember()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.courtsEnabled", is(true)));
     }
 
     @Test
@@ -106,6 +115,7 @@ class ClubControllerTest {
                         .content(requestBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.monthlyFeeAmount", is(15000.00)))
+                .andExpect(jsonPath("$.memberAppEnabled", is(true)))
                 .andExpect(jsonPath("$.updatedByUserId", is(1)));
     }
 
@@ -125,16 +135,17 @@ class ClubControllerTest {
     }
 
     @Test
-    void shouldReturnForbiddenWhenAdminUpdatesMonthlyFee() throws Exception {
+    void shouldUpdateMonthlyFeeWhenRequesterIsAdmin() throws Exception {
         String requestBody = readFixture("update-club-monthly-fee-request-valid.json");
+        when(clubService.updateMonthlyFee(any(AuthenticatedUser.class), any(UpdateClubMonthlyFeeRequest.class)))
+                .thenReturn(clubResponse(new BigDecimal("15000.00")));
 
         mockMvc.perform(patch("/api/clubs/me")
                         .with(asAdmin())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
-                .andExpect(status().isForbidden());
-
-        verify(clubService, never()).updateMonthlyFee(any(), any());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.monthlyFeeAmount", is(15000.00)));
     }
 
     @Test
@@ -173,7 +184,7 @@ class ClubControllerTest {
     }
 
     private ClubResponse clubResponse(BigDecimal monthlyFeeAmount) {
-        return new ClubResponse(CLUB_ID, "Club 1", monthlyFeeAmount, Instant.parse("2026-10-01T12:00:00Z"), 1L);
+        return new ClubResponse(CLUB_ID, "Club 1", monthlyFeeAmount, true, true, Instant.parse("2026-10-01T12:00:00Z"), 1L);
     }
 
     private RequestPostProcessor asSuperAdmin() {

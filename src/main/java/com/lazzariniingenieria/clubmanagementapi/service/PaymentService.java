@@ -1,8 +1,11 @@
 package com.lazzariniingenieria.clubmanagementapi.service;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.MemberDelinquencyResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnPaymentsResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.PaymentResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.PaymentSearchRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.RecordPaymentBatchRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.RecordPaymentRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.VoidPaymentRequest;
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
@@ -16,7 +19,6 @@ import com.lazzariniingenieria.clubmanagementapi.exception.PaymentAlreadyVoidedE
 import com.lazzariniingenieria.clubmanagementapi.exception.PaymentNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.PeriodAlreadyPaidException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.PaymentMapper;
-import com.lazzariniingenieria.clubmanagementapi.repository.MemberLastPaidPeriod;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentSearchSpecification;
@@ -24,10 +26,8 @@ import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -48,18 +48,26 @@ public class PaymentService {
     private final PaymentRepository paymentRepository;
     private final MemberRepository memberRepository;
     private final PaymentMapper paymentMapper;
+    private final MemberDelinquencyCalculator memberDelinquencyCalculator;
+    private final LinkedMemberResolver linkedMemberResolver;
 
     @Transactional
     public List<PaymentResponse> recordPayment(AuthenticatedUser currentUser, RecordPaymentRequest request) {
-        Long clubId = currentUser.clubId();
-        Member member = findMemberOrThrow(clubId, request.memberId());
-        Long paidByMemberId = resolvePaidByMemberId(clubId, member, request.paidByMemberId());
-        validateDistinctPeriods(request.periodsCovered());
-        rejectIfAnyPeriodAlreadyPaid(request.memberId(), request.periodsCovered());
+        List<Payment> savedPayments = recordPaymentsForMember(currentUser, request);
 
-        List<Payment> payments = buildPayments(request, paidByMemberId, currentUser.userAccountId());
-        List<Payment> savedPayments = paymentRepository.saveAll(payments);
-        log.info("Recorded {} payment(s) for memberId={} in clubId={}", savedPayments.size(), request.memberId(), clubId);
+        return paymentMapper.toResponseList(savedPayments);
+    }
+
+    @Transactional
+    public List<PaymentResponse> recordPaymentBatch(AuthenticatedUser currentUser, RecordPaymentBatchRequest request) {
+        List<Payment> savedPayments = new ArrayList<>();
+
+        for (RecordPaymentRequest memberPayment : request.payments()) {
+            savedPayments.addAll(recordPaymentsForMember(currentUser, memberPayment));
+        }
+
+        log.info("Recorded a batch of {} payment(s) across {} entries in clubId={}", savedPayments.size(), request.payments().size(),
+                currentUser.clubId());
 
         return paymentMapper.toResponseList(savedPayments);
     }
@@ -102,7 +110,7 @@ public class PaymentService {
 
     public List<MemberDelinquencyResponse> listMemberDelinquency(Long clubId) {
         List<Member> members = memberRepository.findByClubIdAndStatusOrderByCreatedAtDesc(clubId, MemberStatus.ACTIVE);
-        Map<Long, LocalDate> lastPaidPeriods = findLastPaidPeriods(members);
+        Map<Long, LocalDate> lastPaidPeriods = memberDelinquencyCalculator.lastPaidPeriods(members);
         List<MemberDelinquencyResponse> report = new ArrayList<>();
 
         for (Member member : members) {
@@ -112,6 +120,48 @@ public class PaymentService {
         report.sort(Comparator.comparingLong(MemberDelinquencyResponse::daysOverdue).reversed());
 
         return report;
+    }
+
+    public OwnPaymentsResponse getOwnPayments(AuthenticatedUser currentUser) {
+        Long memberId = linkedMemberResolver.linkedMemberIdOf(currentUser);
+        Member member = findMemberOrThrow(currentUser.clubId(), memberId);
+        List<Payment> payments = paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(memberId);
+        LocalDate lastPeriodCovered = payments.isEmpty() ? null : payments.getFirst().getPeriodCovered();
+        long daysOverdue = ownDaysOverdue(member, lastPeriodCovered);
+        List<LocalDate> unpaidPeriods = ownUnpaidPeriods(member, lastPeriodCovered);
+        List<OwnPaymentResponse> ownPayments = paymentMapper.toOwnPaymentResponseList(payments);
+
+        return new OwnPaymentsResponse(lastPeriodCovered, daysOverdue, unpaidPeriods, ownPayments);
+    }
+
+    private long ownDaysOverdue(Member member, LocalDate lastPeriodCovered) {
+        if (member.getStatus() != MemberStatus.ACTIVE) {
+            return 0;
+        }
+
+        return memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
+    }
+
+    private List<LocalDate> ownUnpaidPeriods(Member member, LocalDate lastPeriodCovered) {
+        if (member.getStatus() != MemberStatus.ACTIVE) {
+            return List.of();
+        }
+
+        return memberDelinquencyCalculator.unpaidPeriods(member, lastPeriodCovered);
+    }
+
+    private List<Payment> recordPaymentsForMember(AuthenticatedUser currentUser, RecordPaymentRequest request) {
+        Long clubId = currentUser.clubId();
+        Member member = findMemberOrThrow(clubId, request.memberId());
+        Long paidByMemberId = resolvePaidByMemberId(clubId, member, request.paidByMemberId());
+        validateDistinctPeriods(request.memberId(), request.periodsCovered());
+        rejectIfAnyPeriodAlreadyPaid(request.memberId(), request.periodsCovered());
+
+        List<Payment> payments = buildPayments(request, paidByMemberId, currentUser.userAccountId());
+        List<Payment> savedPayments = paymentRepository.saveAll(payments);
+        log.info("Recorded {} payment(s) for memberId={} in clubId={}", savedPayments.size(), request.memberId(), clubId);
+
+        return savedPayments;
     }
 
     private List<Payment> buildPayments(RecordPaymentRequest request, Long paidByMemberId, Long recordedByUserId) {
@@ -135,31 +185,8 @@ public class PaymentService {
         return payments;
     }
 
-    private Map<Long, LocalDate> findLastPaidPeriods(List<Member> members) {
-        Map<Long, LocalDate> lastPaidPeriods = new HashMap<>();
-
-        if (members.isEmpty()) {
-            return lastPaidPeriods;
-        }
-
-        List<Long> memberIds = new ArrayList<>();
-
-        for (Member member : members) {
-            memberIds.add(member.getId());
-        }
-
-        for (MemberLastPaidPeriod lastPaidPeriod : paymentRepository.findLastPaidPeriodByMemberIds(memberIds)) {
-            lastPaidPeriods.put(lastPaidPeriod.getMemberId(), lastPaidPeriod.getLastPeriodCovered());
-        }
-
-        return lastPaidPeriods;
-    }
-
     private MemberDelinquencyResponse toDelinquencyResponse(Member member, LocalDate lastPeriodCovered) {
-        LocalDate coverageStart = lastPeriodCovered != null
-                ? lastPeriodCovered.plusMonths(1)
-                : member.getJoinedAt().withDayOfMonth(1);
-        long daysOverdue = Math.max(0, ChronoUnit.DAYS.between(coverageStart, LocalDate.now()));
+        long daysOverdue = memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
 
         return new MemberDelinquencyResponse(member.getId(), member.getFirstName(), member.getLastName(), lastPeriodCovered,
                 daysOverdue);
@@ -181,11 +208,11 @@ public class PaymentService {
         return paidByMemberId;
     }
 
-    private void validateDistinctPeriods(List<LocalDate> periodsCovered) {
+    private void validateDistinctPeriods(Long memberId, List<LocalDate> periodsCovered) {
         long distinctCount = periodsCovered.stream().distinct().count();
 
         if (distinctCount != periodsCovered.size()) {
-            throw new DuplicatePeriodCoveredException();
+            throw new DuplicatePeriodCoveredException(memberId);
         }
     }
 

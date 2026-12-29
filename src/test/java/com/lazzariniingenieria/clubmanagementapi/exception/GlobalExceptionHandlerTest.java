@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.ApiErrorDto;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -124,6 +125,19 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void shouldReturnConflictWithExceptionMessageWhenMemberNameIsDuplicated() {
+        DuplicateMemberNameException exception = new DuplicateMemberNameException("Marcos", "Gomez");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleDuplicateMemberName(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.status()).isEqualTo(409);
+        assertThat(body.message()).isEqualTo("a member named Marcos Gomez already exists in this club");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
     void shouldReturnNotFoundWithExceptionMessageWhenAdminDoesNotExist() {
         AdminNotFoundException exception = new AdminNotFoundException(42L);
 
@@ -146,6 +160,61 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(body.status()).isEqualTo(404);
         assertThat(body.message()).isEqualTo("Member 42 not found");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnNotFoundWithExceptionMessageWhenMemberHasNoMemberAccount() {
+        MemberAccountNotFoundException exception = new MemberAccountNotFoundException(34L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleMemberAccountNotFound(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body.status()).isEqualTo(404);
+        assertThat(body.error()).isEqualTo("Not Found");
+        assertThat(body.message()).isEqualTo("member 34 has no member account");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnBadRequestWithExceptionMessageWhenMemberAccountCannotBeCreated() {
+        InvalidMemberAccountException exception = new InvalidMemberAccountException("member 34 has no dni");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleInvalidMemberAccount(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body.status()).isEqualTo(400);
+        assertThat(body.error()).isEqualTo("Bad Request");
+        assertThat(body.message()).isEqualTo("member 34 has no dni");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenMemberAlreadyHasAnAccount() {
+        MemberAlreadyHasAccountException exception = new MemberAlreadyHasAccountException(34L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleMemberAlreadyHasAccount(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.status()).isEqualTo(409);
+        assertThat(body.error()).isEqualTo("Conflict");
+        assertThat(body.message()).isEqualTo("member 34 already has an account");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenTheMemberAccountMustBePromoted() {
+        MemberAccountMustBePromotedException exception = new MemberAccountMustBePromotedException(34L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleMemberAccountMustBePromoted(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.status()).isEqualTo(409);
+        assertThat(body.message()).isEqualTo("member 34 already has a member account: promote it to admin instead of creating a new one");
         assertThat(body.details()).isEmpty();
     }
 
@@ -177,14 +246,14 @@ class GlobalExceptionHandlerTest {
 
     @Test
     void shouldReturnBadRequestWithExceptionMessageWhenPeriodsCoveredAreDuplicated() {
-        DuplicatePeriodCoveredException exception = new DuplicatePeriodCoveredException();
+        DuplicatePeriodCoveredException exception = new DuplicatePeriodCoveredException(7L);
 
         ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleDuplicatePeriodCovered(exception);
         ApiErrorDto body = response.getBody();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(body.status()).isEqualTo(400);
-        assertThat(body.message()).isEqualTo("periodsCovered must not contain duplicate dates");
+        assertThat(body.message()).isEqualTo("periodsCovered of memberId 7 must not contain duplicate dates");
         assertThat(body.details()).isEmpty();
     }
 
@@ -197,6 +266,18 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(body.message()).isEqualTo("Payment 42 not found");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenAMemberAlreadyBelongsToAFamilyGroup() {
+        MemberAlreadyInFamilyGroupException exception = new MemberAlreadyInFamilyGroupException(List.of(10L, 11L));
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleMemberAlreadyInFamilyGroup(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.message()).isEqualTo("Member(s) [10, 11] already belong to a family group");
         assertThat(body.details()).isEmpty();
     }
 
@@ -234,6 +315,89 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(body.message()).isEqualTo("Club 1 not found");
+    }
+
+    @Test
+    void shouldReturnNotFoundWithExceptionMessageWhenCourtDoesNotExist() {
+        CourtNotFoundException exception = new CourtNotFoundException(42L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleCourtNotFound(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body.message()).isEqualTo("Court 42 not found");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnNotFoundWithExceptionMessageWhenReservationDoesNotExist() {
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleReservationNotFound(new ReservationNotFoundException(20L));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getBody().message()).isEqualTo("Reservation 20 not found");
+    }
+
+    @Test
+    void shouldReturnBadRequestWithExceptionMessageWhenReservationIsInvalid() {
+        InvalidReservationException exception = new InvalidReservationException("reservation cannot start in the past");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleInvalidReservation(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().message()).isEqualTo("reservation cannot start in the past");
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenReservationSlotIsTaken() {
+        ReservationSlotTakenException exception = new ReservationSlotTakenException("court 3 is blocked at that time");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleReservationSlotTaken(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().message()).isEqualTo("court 3 is blocked at that time");
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenReservationIsAlreadyCancelled() {
+        ReservationAlreadyCancelledException exception = new ReservationAlreadyCancelledException(20L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleReservationAlreadyCancelled(exception);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().message()).isEqualTo("Reservation 20 is already cancelled");
+    }
+
+    @Test
+    void shouldReturnNotFoundWithExceptionMessageWhenCourtBlockDoesNotExist() {
+        CourtBlockNotFoundException exception = new CourtBlockNotFoundException(8L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleCourtBlockNotFound(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body.message()).isEqualTo("Court block 8 not found");
+    }
+
+    @Test
+    void shouldReturnConflictWithExceptionMessageWhenCourtNameIsDuplicated() {
+        DuplicateCourtNameException exception = new DuplicateCourtNameException("Cancha 1");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleDuplicateCourtName(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body.message()).isEqualTo("court name Cancha 1 is already in use in this club");
+    }
+
+    @Test
+    void shouldReturnBadRequestWithExceptionMessageWhenCourtHoursAreInverted() {
+        InvalidCourtHoursException exception = new InvalidCourtHoursException(LocalTime.of(23, 0), LocalTime.of(8, 0));
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleInvalidCourtHours(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body.message()).isEqualTo("closingTime 08:00 must be after openingTime 23:00");
     }
 
     @Test
@@ -283,6 +447,32 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(body.status()).isEqualTo(500);
         assertThat(body.message()).isEqualTo("Unexpected error");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenTheAccountIsNotLinkedToAMember() {
+        AccountNotLinkedToMemberException exception = new AccountNotLinkedToMemberException(1L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleAccountNotLinkedToMember(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body.status()).isEqualTo(404);
+        assertThat(body.message()).isEqualTo("account 1 is not linked to a member");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenLinkingAMemberToAnInactiveAdmin() {
+        InactiveAdminCannotBeLinkedException exception = new InactiveAdminCannotBeLinkedException(10L);
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleInactiveAdminCannotBeLinked(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body.status()).isEqualTo(400);
+        assertThat(body.message()).isEqualTo("admin 10 is inactive: reactivate it before linking it to a member");
         assertThat(body.details()).isEmpty();
     }
 }

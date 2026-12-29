@@ -1,8 +1,11 @@
 package com.lazzariniingenieria.clubmanagementapi.controller;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,13 +17,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.lazzariniingenieria.clubmanagementapi.config.SecurityConfig;
 import com.lazzariniingenieria.clubmanagementapi.dto.AdminResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateAdminRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.PromoteMemberToAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.ResetAdminPasswordRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InactiveAdminCannotBeLinkedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import com.lazzariniingenieria.clubmanagementapi.security.JwtService;
+import com.lazzariniingenieria.clubmanagementapi.service.AccountSessionService;
 import com.lazzariniingenieria.clubmanagementapi.service.AdminService;
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,6 +64,9 @@ class AdminControllerTest {
     @MockitoBean
     private JwtService jwtService;
 
+    @MockitoBean
+    private AccountSessionService accountSessionService;
+
     @Test
     void shouldReturnCreatedAdminWhenRequesterIsSuperAdmin() throws Exception {
         String requestBody = readFixture("create-admin-request-valid.json");
@@ -85,6 +97,21 @@ class AdminControllerTest {
     }
 
     @Test
+    void shouldReturnConflictWhenCreatingAnAdminForAMemberThatHasAMemberAccount() throws Exception {
+        String requestBody = readFixture("create-admin-request-valid.json");
+        String expectedMessage = "member 5 already has a member account: promote it to admin instead of creating a new one";
+        when(adminService.createAdmin(any(AuthenticatedUser.class), any(CreateAdminRequest.class)))
+                .thenThrow(new MemberAccountMustBePromotedException(5L));
+
+        mockMvc.perform(post("/api/admins")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", is(expectedMessage)));
+    }
+
+    @Test
     void shouldReturnBadRequestWhenDniIsBlank() throws Exception {
         String requestBody = readFixture("create-admin-request-blank-dni.json");
 
@@ -104,6 +131,20 @@ class AdminControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturnBadRequestInsteadOfFailingWhenPasswordExceedsTheBcryptByteLimit() throws Exception {
+        String requestBody = readFixture("create-admin-request-password-too-many-bytes.json");
+
+        mockMvc.perform(post("/api/admins")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details", hasItem("password: password must be at most 72 bytes (accents count as 2)")));
+
+        verify(adminService, never()).createAdmin(any(), any());
     }
 
     @Test
@@ -192,7 +233,7 @@ class AdminControllerTest {
 
     @Test
     void shouldDeactivateAdmin() throws Exception {
-        AdminResponse deactivated = new AdminResponse(ADMIN_ID, "30222333", "admin@example.com", 5L, false,
+        AdminResponse deactivated = new AdminResponse(ADMIN_ID, "30222333", "admin@example.com", null, UserRole.ADMIN, false,
                 Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z"), 1L, 1L);
         when(adminService.deactivateAdmin(any(AuthenticatedUser.class), eq(ADMIN_ID))).thenReturn(deactivated);
 
@@ -238,6 +279,20 @@ class AdminControllerTest {
     }
 
     @Test
+    void shouldReturnBadRequestInsteadOfFailingWhenNewPasswordExceedsTheBcryptByteLimit() throws Exception {
+        String requestBody = readFixture("reset-admin-password-request-too-many-bytes.json");
+
+        mockMvc.perform(patch("/api/admins/{adminId}/password", ADMIN_ID)
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details", hasItem("newPassword: newPassword must be at most 72 bytes (accents count as 2)")));
+
+        verify(adminService, never()).resetPassword(any(), any(), any());
+    }
+
+    @Test
     void shouldReturnNotFoundWhenResettingPasswordOfMissingAdmin() throws Exception {
         String requestBody = readFixture("reset-admin-password-request-valid.json");
         when(adminService.resetPassword(any(AuthenticatedUser.class), eq(ADMIN_ID), any(ResetAdminPasswordRequest.class)))
@@ -251,16 +306,16 @@ class AdminControllerTest {
     }
 
     @Test
-    void shouldResetAdminPasswordWhenRequesterIsAdmin() throws Exception {
+    void shouldReturnForbiddenWhenAdminTriesToResetAnotherAdminsPassword() throws Exception {
         String requestBody = readFixture("reset-admin-password-request-valid.json");
-        when(adminService.resetPassword(any(AuthenticatedUser.class), eq(ADMIN_ID), any(ResetAdminPasswordRequest.class)))
-                .thenReturn(adminResponse());
 
         mockMvc.perform(patch("/api/admins/{adminId}/password", ADMIN_ID)
                         .with(asAdmin())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
-                .andExpect(status().isOk());
+                .andExpect(status().isForbidden());
+
+        verify(adminService, never()).resetPassword(any(), any(), any());
     }
 
     @Test
@@ -280,8 +335,104 @@ class AdminControllerTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void shouldReturnTheLinkedAdminAsAMemberAccountWhenDeactivatingIt() throws Exception {
+        AdminResponse demoted = new AdminResponse(ADMIN_ID, "30222333", "admin@example.com", 5L, UserRole.MEMBER, true,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z"), 1L, 1L);
+        when(adminService.deactivateAdmin(any(AuthenticatedUser.class), eq(ADMIN_ID))).thenReturn(demoted);
+
+        mockMvc.perform(patch("/api/admins/{adminId}/deactivate", ADMIN_ID).with(asSuperAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role", is("MEMBER")))
+                .andExpect(jsonPath("$.active", is(true)));
+    }
+
+    @Test
+    void shouldPromoteTheMemberAccountWhenRequesterIsSuperAdmin() throws Exception {
+        String requestBody = readFixture("promote-member-request-valid.json");
+        PromoteMemberToAdminRequest expectedRequest = new PromoteMemberToAdminRequest(34L);
+        when(adminService.promoteMember(any(AuthenticatedUser.class), eq(expectedRequest))).thenReturn(adminResponse());
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role", is("ADMIN")));
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenPromotingWithoutMemberId() throws Exception {
+        String requestBody = readFixture("promote-member-request-missing-member-id.json");
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details", hasItem("memberId: memberId is required")));
+
+        verify(adminService, never()).promoteMember(any(), any());
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenPromotingAnInactiveMember() throws Exception {
+        String requestBody = readFixture("promote-member-request-valid.json");
+        String expectedMessage = "member 34 is inactive: reactivate it before promoting it to admin";
+        when(adminService.promoteMember(any(AuthenticatedUser.class), any(PromoteMemberToAdminRequest.class)))
+                .thenThrow(new InvalidMemberAccountException(expectedMessage));
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is(expectedMessage)));
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenPromotingAMemberWithoutAMemberAccount() throws Exception {
+        String requestBody = readFixture("promote-member-request-valid.json");
+        when(adminService.promoteMember(any(AuthenticatedUser.class), any(PromoteMemberToAdminRequest.class)))
+                .thenThrow(new MemberAccountNotFoundException(34L));
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message", is("member 34 has no member account")));
+    }
+
+    @Test
+    void shouldRejectAdminWhenPromotingAMember() throws Exception {
+        String requestBody = readFixture("promote-member-request-valid.json");
+
+        mockMvc.perform(post("/api/admins/promote")
+                        .with(asAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isForbidden());
+
+        verify(adminService, never()).promoteMember(any(), any());
+    }
+
+    @Test
+    void shouldReturnBadRequestWhenLinkingAMemberToAnInactiveAdmin() throws Exception {
+        String requestBody = readFixture("update-admin-request-valid.json");
+        when(adminService.updateAdmin(any(AuthenticatedUser.class), eq(ADMIN_ID), any(UpdateAdminRequest.class)))
+                .thenThrow(new InactiveAdminCannotBeLinkedException(ADMIN_ID));
+
+        mockMvc.perform(patch("/api/admins/{adminId}", ADMIN_ID)
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is("admin " + ADMIN_ID + " is inactive: reactivate it before linking it to a member")));
+    }
+
     private AdminResponse adminResponse() {
-        return new AdminResponse(ADMIN_ID, "30222333", "admin@example.com", 5L, true,
+        return new AdminResponse(ADMIN_ID, "30222333", "admin@example.com", 5L, UserRole.ADMIN, true,
                 Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:00:00Z"), 1L, 1L);
     }
 

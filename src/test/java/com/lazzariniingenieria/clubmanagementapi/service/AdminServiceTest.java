@@ -10,12 +10,19 @@ import static org.mockito.Mockito.when;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.AdminResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateAdminRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.PromoteMemberToAdminRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.ResetAdminPasswordRequest;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateAdminRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.Member;
+import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserAccount;
 import com.lazzariniingenieria.clubmanagementapi.entity.UserRole;
 import com.lazzariniingenieria.clubmanagementapi.exception.AdminNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InactiveAdminCannotBeLinkedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.InvalidMemberAccountException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountMustBePromotedException;
+import com.lazzariniingenieria.clubmanagementapi.exception.MemberAccountNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.AdminMapper;
 import com.lazzariniingenieria.clubmanagementapi.mapper.AdminMapperImpl;
@@ -40,6 +47,7 @@ class AdminServiceTest {
     private static final Long ADMIN_ID = 10L;
     private static final Long ACTING_USER_ID = 1L;
     private static final Long PREVIOUS_ACTOR_ID = 99L;
+    private static final Long LINKED_MEMBER_ID = 5L;
     private static final String DNI = "30111222";
     private static final String RAW_PASSWORD = "s3cr3t123";
     private static final String HASHED_PASSWORD = "hashed-password";
@@ -190,9 +198,10 @@ class AdminServiceTest {
     }
 
     @Test
-    void shouldDeactivateAdminWhenFound() {
-        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
-        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(existingAdmin));
+    void shouldDeactivateAnAdminThatIsNotLinkedToAMember() {
+        UserAccount existingAdmin = unlinkedAdminUser(PREVIOUS_ACTOR_ID);
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
         when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
 
         AdminResponse response = adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
@@ -205,15 +214,42 @@ class AdminServiceTest {
     }
 
     @Test
+    void shouldRevokeRefreshTokensWhenDeactivatingAdminSoReactivatingItDoesNotRestoreOldSessions() {
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+
+        adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
+
+        verify(refreshTokenService).revokeActiveTokens(ADMIN_ID);
+    }
+
+    @Test
+    void shouldRevokeSessionsWhenDeactivatingAnAdmin() {
+        Instant beforeDeactivation = Instant.now();
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+
+        adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
+
+        assertThat(existingAdmin.getSessionsRevokedAt()).isBetween(beforeDeactivation, Instant.now());
+    }
+
+    @Test
     void shouldThrowAdminNotFoundWhenDeactivatingMissingAdmin() {
-        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.empty());
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID)).isInstanceOf(AdminNotFoundException.class);
+
+        verifyNoInteractions(refreshTokenService);
     }
 
     @Test
     void shouldReactivateAdminWhenFound() {
-        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        UserAccount existingAdmin = unlinkedAdminUser(PREVIOUS_ACTOR_ID);
         existingAdmin.setActive(false);
         when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(existingAdmin));
         when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
@@ -246,6 +282,28 @@ class AdminServiceTest {
     }
 
     @Test
+    void shouldAskToPromoteWhenCreatingAnAdminForAMemberThatHasAMemberAccount() {
+        CreateAdminRequest request = new CreateAdminRequest(DNI, RAW_PASSWORD, "admin@example.com", 5L);
+        when(userAccountRepository.existsByMemberIdAndClubIdAndRole(5L, CLUB_ID, UserRole.MEMBER)).thenReturn(true);
+
+        assertThatThrownBy(() -> adminService.createAdmin(CURRENT_USER, request))
+                .isInstanceOf(MemberAccountMustBePromotedException.class)
+                .hasMessage("member 5 already has a member account: promote it to admin instead of creating a new one");
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldReportTheMemberAccountBeforeTheDuplicateDniWhenCreatingAnAdmin() {
+        CreateAdminRequest request = new CreateAdminRequest(DNI, RAW_PASSWORD, "admin@example.com", 5L);
+        when(userAccountRepository.existsByMemberIdAndClubIdAndRole(5L, CLUB_ID, UserRole.MEMBER)).thenReturn(true);
+
+        assertThatThrownBy(() -> adminService.createAdmin(CURRENT_USER, request)).isInstanceOf(MemberAccountMustBePromotedException.class);
+
+        verify(userAccountRepository, never()).existsByClubIdAndDni(any(), any());
+    }
+
+    @Test
     void shouldCreateAdminWithoutCheckingMemberWhenMemberIdIsNull() {
         CreateAdminRequest request = new CreateAdminRequest(DNI, RAW_PASSWORD, "admin@example.com", null);
         when(userAccountRepository.existsByClubIdAndDni(CLUB_ID, DNI)).thenReturn(false);
@@ -274,7 +332,8 @@ class AdminServiceTest {
     void shouldReplacePasswordHashAndRevokeRefreshTokensWhenResettingPassword() {
         UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
         ResetAdminPasswordRequest request = new ResetAdminPasswordRequest("brand-new-password");
-        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
         when(passwordEncoder.encode("brand-new-password")).thenReturn("new-hashed-password");
         when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
 
@@ -288,14 +347,187 @@ class AdminServiceTest {
     }
 
     @Test
+    void shouldRecordWhenThePasswordWasResetSoAccessTokensIssuedBeforeStopWorking() {
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        ResetAdminPasswordRequest request = new ResetAdminPasswordRequest("brand-new-password");
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+        Instant beforeReset = Instant.now();
+
+        adminService.resetPassword(CURRENT_USER, ADMIN_ID, request);
+
+        assertThat(existingAdmin.getSessionsRevokedAt()).isBetween(beforeReset, Instant.now());
+    }
+
+    @Test
     void shouldThrowAdminNotFoundWhenResettingPasswordOfMissingAdmin() {
         ResetAdminPasswordRequest request = new ResetAdminPasswordRequest("brand-new-password");
-        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.empty());
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> adminService.resetPassword(CURRENT_USER, ADMIN_ID, request)).isInstanceOf(AdminNotFoundException.class);
 
         verify(userAccountRepository, never()).save(any());
         verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void shouldTurnALinkedAdminIntoAMemberAccountWhenDeactivatingIt() {
+        stubLinkedAdminForDeactivation(MemberStatus.ACTIVE);
+
+        AdminResponse response = adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
+
+        assertThat(response.role()).isEqualTo(UserRole.MEMBER);
+        assertThat(response.active()).isTrue();
+    }
+
+    @Test
+    void shouldLeaveTheMemberAccountInactiveWhenDeactivatingALinkedAdminWhoseMemberIsInactive() {
+        stubLinkedAdminForDeactivation(MemberStatus.INACTIVE);
+
+        AdminResponse response = adminService.deactivateAdmin(CURRENT_USER, ADMIN_ID);
+
+        assertThat(response.role()).isEqualTo(UserRole.MEMBER);
+        assertThat(response.active()).isFalse();
+    }
+
+    @Test
+    void shouldRejectPromotingAMemberWhoseAccountIsInactive() {
+        UserAccount memberAccount = stubPromotableMemberAccountWithoutSave();
+        memberAccount.setActive(false);
+        PromoteMemberToAdminRequest request = new PromoteMemberToAdminRequest(LINKED_MEMBER_ID);
+
+        assertThatThrownBy(() -> adminService.promoteMember(CURRENT_USER, request))
+                .isInstanceOf(InvalidMemberAccountException.class)
+                .hasMessage("member 5 is inactive: reactivate it before promoting it to admin");
+
+        assertThat(memberAccount.getRole()).isEqualTo(UserRole.MEMBER);
+        verify(userAccountRepository, never()).save(any());
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void shouldPromoteTheMemberAccountToAdmin() {
+        UserAccount memberAccount = stubPromotableMemberAccount();
+
+        AdminResponse response = adminService.promoteMember(CURRENT_USER, new PromoteMemberToAdminRequest(LINKED_MEMBER_ID));
+
+        assertThat(memberAccount.getRole()).isEqualTo(UserRole.ADMIN);
+        assertThat(response.role()).isEqualTo(UserRole.ADMIN);
+    }
+
+    @Test
+    void shouldRevokeSessionsWhenPromotingSoTheMemberTokenStopsWorking() {
+        Instant beforePromotion = Instant.now();
+        UserAccount memberAccount = stubPromotableMemberAccount();
+
+        adminService.promoteMember(CURRENT_USER, new PromoteMemberToAdminRequest(LINKED_MEMBER_ID));
+
+        assertThat(memberAccount.getSessionsRevokedAt()).isBetween(beforePromotion, Instant.now());
+    }
+
+    @Test
+    void shouldRevokeRefreshTokensWhenPromotingAMember() {
+        stubPromotableMemberAccount();
+
+        adminService.promoteMember(CURRENT_USER, new PromoteMemberToAdminRequest(LINKED_MEMBER_ID));
+
+        verify(refreshTokenService).revokeActiveTokens(ADMIN_ID);
+    }
+
+    @Test
+    void shouldRecordWhoPromotedTheMemberWithoutTouchingTheCreator() {
+        UserAccount memberAccount = stubPromotableMemberAccount();
+
+        adminService.promoteMember(CURRENT_USER, new PromoteMemberToAdminRequest(LINKED_MEMBER_ID));
+
+        assertThat(memberAccount.getUpdatedByUserId()).isEqualTo(ACTING_USER_ID);
+        assertThat(memberAccount.getCreatedByUserId()).isEqualTo(PREVIOUS_ACTOR_ID);
+    }
+
+    @Test
+    void shouldThrowMemberNotFoundWhenPromotingAMemberOfAnotherClub() {
+        when(memberRepository.existsByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(false);
+        PromoteMemberToAdminRequest request = new PromoteMemberToAdminRequest(LINKED_MEMBER_ID);
+
+        assertThatThrownBy(() -> adminService.promoteMember(CURRENT_USER, request)).isInstanceOf(MemberNotFoundException.class);
+
+        verifyNoInteractions(userAccountRepository, refreshTokenService);
+    }
+
+    @Test
+    void shouldThrowMemberAccountNotFoundWhenTheMemberHasNoMemberAccountToPromote() {
+        when(memberRepository.existsByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(true);
+        when(userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(LINKED_MEMBER_ID, CLUB_ID, UserRole.MEMBER))
+                .thenReturn(Optional.empty());
+        PromoteMemberToAdminRequest request = new PromoteMemberToAdminRequest(LINKED_MEMBER_ID);
+
+        assertThatThrownBy(() -> adminService.promoteMember(CURRENT_USER, request))
+                .isInstanceOf(MemberAccountNotFoundException.class)
+                .hasMessage("member 5 has no member account");
+
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void shouldRejectLinkingAMemberToAnInactiveAdmin() {
+        UserAccount inactiveAdmin = unlinkedAdminUser(PREVIOUS_ACTOR_ID);
+        inactiveAdmin.setActive(false);
+        UpdateAdminRequest request = new UpdateAdminRequest(DNI, "admin@example.com", LINKED_MEMBER_ID);
+        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(inactiveAdmin));
+
+        assertThatThrownBy(() -> adminService.updateAdmin(CURRENT_USER, ADMIN_ID, request))
+                .isInstanceOf(InactiveAdminCannotBeLinkedException.class)
+                .hasMessage("admin 10 is inactive: reactivate it before linking it to a member");
+
+        verify(userAccountRepository, never()).save(any());
+    }
+
+    @Test
+    void shouldStillUpdateAnInactiveAdminThatStaysUnlinked() {
+        UserAccount inactiveAdmin = unlinkedAdminUser(PREVIOUS_ACTOR_ID);
+        inactiveAdmin.setActive(false);
+        UpdateAdminRequest request = new UpdateAdminRequest(DNI, "updated@example.com", null);
+        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(inactiveAdmin));
+        when(userAccountRepository.existsByClubIdAndDniAndIdNot(CLUB_ID, DNI, ADMIN_ID)).thenReturn(false);
+        when(userAccountRepository.save(inactiveAdmin)).thenReturn(inactiveAdmin);
+
+        AdminResponse response = adminService.updateAdmin(CURRENT_USER, ADMIN_ID, request);
+
+        assertThat(response.email()).isEqualTo("updated@example.com");
+    }
+
+    private UserAccount stubPromotableMemberAccount() {
+        UserAccount memberAccount = stubPromotableMemberAccountWithoutSave();
+        when(userAccountRepository.save(memberAccount)).thenReturn(memberAccount);
+
+        return memberAccount;
+    }
+
+    private UserAccount stubPromotableMemberAccountWithoutSave() {
+        UserAccount memberAccount = adminUser(PREVIOUS_ACTOR_ID);
+        memberAccount.setRole(UserRole.MEMBER);
+        when(memberRepository.existsByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(true);
+        when(userAccountRepository.findByMemberIdAndClubIdAndRoleForUpdate(LINKED_MEMBER_ID, CLUB_ID, UserRole.MEMBER))
+                .thenReturn(Optional.of(memberAccount));
+
+        return memberAccount;
+    }
+
+    private void stubLinkedAdminForDeactivation(MemberStatus memberStatus) {
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        Member linkedMember = Member.builder().id(LINKED_MEMBER_ID).clubId(CLUB_ID).status(memberStatus).build();
+        when(userAccountRepository.findByIdAndClubIdAndRoleForUpdate(ADMIN_ID, CLUB_ID, UserRole.ADMIN))
+                .thenReturn(Optional.of(existingAdmin));
+        when(memberRepository.findByIdAndClubId(LINKED_MEMBER_ID, CLUB_ID)).thenReturn(Optional.of(linkedMember));
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+    }
+
+    private UserAccount unlinkedAdminUser(Long actorId) {
+        UserAccount admin = adminUser(actorId);
+        admin.setMemberId(null);
+
+        return admin;
     }
 
     private UserAccount adminUser() {
@@ -306,7 +538,7 @@ class AdminServiceTest {
         return UserAccount.builder()
                 .id(ADMIN_ID)
                 .clubId(CLUB_ID)
-                .memberId(5L)
+                .memberId(LINKED_MEMBER_ID)
                 .dni(DNI)
                 .passwordHash(HASHED_PASSWORD)
                 .role(UserRole.ADMIN)

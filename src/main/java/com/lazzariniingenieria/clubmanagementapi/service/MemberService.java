@@ -1,23 +1,30 @@
 package com.lazzariniingenieria.clubmanagementapi.service;
 
 import com.lazzariniingenieria.clubmanagementapi.dto.CreateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.dto.FamilyMemberResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.MemberResponse;
+import com.lazzariniingenieria.clubmanagementapi.dto.OwnProfileResponse;
 import com.lazzariniingenieria.clubmanagementapi.dto.UpdateMemberRequest;
+import com.lazzariniingenieria.clubmanagementapi.entity.FamilyGroup;
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
 import com.lazzariniingenieria.clubmanagementapi.entity.MemberStatus;
 import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateDniException;
+import com.lazzariniingenieria.clubmanagementapi.exception.DuplicateMemberNameException;
 import com.lazzariniingenieria.clubmanagementapi.exception.FamilyGroupNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.exception.MemberNotFoundException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.MemberMapper;
 import com.lazzariniingenieria.clubmanagementapi.repository.FamilyGroupRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -27,14 +34,22 @@ public class MemberService {
     private final MemberRepository memberRepository;
     private final MemberMapper memberMapper;
     private final FamilyGroupRepository familyGroupRepository;
+    private final ReservationService reservationService;
+    private final RecurringSlotService recurringSlotService;
+    private final MemberAccountService memberAccountService;
+    private final LinkedMemberResolver linkedMemberResolver;
+    private final Clock clubClock;
 
     public MemberResponse createMember(AuthenticatedUser currentUser, CreateMemberRequest request) {
         Long clubId = currentUser.clubId();
-        boolean dniInUse = memberRepository.existsByClubIdAndDni(clubId, request.dni());
+        String dni = dniOrNullWhenBlank(request.dni());
+        boolean dniInUse = dni != null && memberRepository.existsByClubIdAndDni(clubId, dni);
 
         if (dniInUse) {
-            throw new DuplicateDniException(request.dni());
+            throw new DuplicateDniException(dni);
         }
+
+        validateFullNameAvailable(clubId, request.firstName(), request.lastName());
 
         if (request.familyGroupId() != null) {
             validateFamilyGroupExists(clubId, request.familyGroupId());
@@ -45,11 +60,11 @@ public class MemberService {
                 .clubId(clubId)
                 .firstName(request.firstName())
                 .lastName(request.lastName())
-                .dni(request.dni())
+                .dni(dni)
                 .phone(request.phone())
                 .email(request.email())
                 .familyGroupId(request.familyGroupId())
-                .joinedAt(LocalDate.now())
+                .joinedAt(LocalDate.now(clubClock))
                 .status(MemberStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)
@@ -75,18 +90,53 @@ public class MemberService {
         return memberMapper.toResponse(member);
     }
 
+    public OwnProfileResponse getOwnProfile(AuthenticatedUser currentUser) {
+        Long clubId = currentUser.clubId();
+        Long memberId = linkedMemberResolver.linkedMemberIdOf(currentUser);
+        Member member = findMemberOrThrow(clubId, memberId);
+        Long familyGroupId = member.getFamilyGroupId();
+
+        if (familyGroupId == null) {
+            return new OwnProfileResponse(memberId, member.getFirstName(), member.getLastName(), member.getDni(), null, null, List.of());
+        }
+
+        FamilyGroup familyGroup = familyGroupRepository
+                .findByIdAndClubId(familyGroupId, clubId)
+                .orElseThrow(() -> new FamilyGroupNotFoundException(familyGroupId));
+        List<Member> groupMembers = memberRepository.findByClubIdAndFamilyGroupIdOrderByLastNameAscFirstNameAsc(clubId, familyGroupId);
+        List<FamilyMemberResponse> familyMembers = new ArrayList<>();
+
+        for (Member groupMember : groupMembers) {
+            boolean isTheMemberItself = groupMember.getId().equals(memberId);
+
+            if (!isTheMemberItself) {
+                familyMembers.add(new FamilyMemberResponse(groupMember.getId(), groupMember.getFirstName(), groupMember.getLastName()));
+            }
+        }
+
+        return new OwnProfileResponse(memberId, member.getFirstName(), member.getLastName(), member.getDni(), familyGroupId,
+                familyGroup.getName(), familyMembers);
+    }
+
+    @Transactional
     public MemberResponse updateMember(AuthenticatedUser currentUser, Long memberId, UpdateMemberRequest request) {
         Long clubId = currentUser.clubId();
         Member member = findMemberOrThrow(clubId, memberId);
-        boolean dniTakenByAnotherMember = memberRepository.existsByClubIdAndDniAndIdNot(clubId, request.dni(), memberId);
+        String dni = dniOrNullWhenBlank(request.dni());
+        boolean dniTakenByAnotherMember = dni != null && memberRepository.existsByClubIdAndDniAndIdNot(clubId, dni, memberId);
 
         if (dniTakenByAnotherMember) {
-            throw new DuplicateDniException(request.dni());
+            throw new DuplicateDniException(dni);
         }
 
+        if (!hasSameFullName(member, request)) {
+            validateFullNameAvailable(clubId, request.firstName(), request.lastName());
+        }
+
+        memberAccountService.syncMemberAccountDni(currentUser, memberId, dni);
         member.setFirstName(request.firstName());
         member.setLastName(request.lastName());
-        member.setDni(request.dni());
+        member.setDni(dni);
         member.setPhone(request.phone());
         member.setEmail(request.email());
         markUpdated(member, currentUser.userAccountId());
@@ -97,18 +147,26 @@ public class MemberService {
         return memberMapper.toResponse(savedMember);
     }
 
+    @Transactional
     public MemberResponse deactivateMember(AuthenticatedUser currentUser, Long memberId) {
         Long clubId = currentUser.clubId();
-        Member member = findMemberOrThrow(clubId, memberId);
+        Member member = lockMemberOrThrow(clubId, memberId);
         member.setStatus(MemberStatus.INACTIVE);
         markUpdated(member, currentUser.userAccountId());
 
         Member savedMember = memberRepository.save(member);
-        log.info("Deactivated member memberId={} for clubId={}", memberId, clubId);
+        int cancelledReservations = reservationService.cancelUpcomingReservationsOfMember(currentUser, memberId);
+        int rejectedRequests = reservationService.rejectPendingReservationsOfMember(currentUser, memberId);
+        int deactivatedRecurringSlots = recurringSlotService.deactivateRecurringSlotsOfMember(currentUser, memberId);
+        memberAccountService.deactivateMemberAccount(currentUser, memberId);
+        log.info("Deactivated member memberId={} for clubId={}, cancelling {} upcoming reservation(s), rejecting {} pending one(s) and "
+                + "deactivating {} recurring slot(s)", memberId, clubId, cancelledReservations, rejectedRequests,
+                deactivatedRecurringSlots);
 
         return memberMapper.toResponse(savedMember);
     }
 
+    @Transactional
     public MemberResponse reactivateMember(AuthenticatedUser currentUser, Long memberId) {
         Long clubId = currentUser.clubId();
         Member member = findMemberOrThrow(clubId, memberId);
@@ -116,6 +174,7 @@ public class MemberService {
         markUpdated(member, currentUser.userAccountId());
 
         Member savedMember = memberRepository.save(member);
+        memberAccountService.reactivateMemberAccount(currentUser, memberId);
         log.info("Reactivated member memberId={} for clubId={}", memberId, clubId);
 
         return memberMapper.toResponse(savedMember);
@@ -155,6 +214,27 @@ public class MemberService {
         }
     }
 
+    private void validateFullNameAvailable(Long clubId, String firstName, String lastName) {
+        boolean fullNameInUse = memberRepository.existsByClubIdAndFirstNameIgnoreCaseAndLastNameIgnoreCase(clubId, firstName, lastName);
+
+        if (fullNameInUse) {
+            throw new DuplicateMemberNameException(firstName, lastName);
+        }
+    }
+
+    private boolean hasSameFullName(Member member, UpdateMemberRequest request) {
+        boolean sameFirstName = member.getFirstName().equalsIgnoreCase(request.firstName());
+        boolean sameLastName = member.getLastName().equalsIgnoreCase(request.lastName());
+
+        return sameFirstName && sameLastName;
+    }
+
+    private String dniOrNullWhenBlank(String dni) {
+        boolean dniProvided = dni != null && !dni.isBlank();
+
+        return dniProvided ? dni : null;
+    }
+
     private void markUpdated(Member member, Long actingUserId) {
         member.setUpdatedAt(Instant.now());
         member.setUpdatedByUserId(actingUserId);
@@ -164,5 +244,9 @@ public class MemberService {
         return memberRepository
                 .findByIdAndClubId(memberId, clubId)
                 .orElseThrow(() -> new MemberNotFoundException(memberId));
+    }
+
+    private Member lockMemberOrThrow(Long clubId, Long memberId) {
+        return memberRepository.findByIdAndClubIdForUpdate(memberId, clubId).orElseThrow(() -> new MemberNotFoundException(memberId));
     }
 }
