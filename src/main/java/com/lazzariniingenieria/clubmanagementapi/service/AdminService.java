@@ -22,6 +22,7 @@ import com.lazzariniingenieria.clubmanagementapi.repository.UserAccountRepositor
 import com.lazzariniingenieria.clubmanagementapi.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -83,25 +84,25 @@ public class AdminService {
         return adminMapper.toResponse(admin);
     }
 
+    @Transactional
     public AdminResponse updateAdmin(AuthenticatedUser currentUser, Long adminId, UpdateAdminRequest request) {
         Long clubId = currentUser.clubId();
         UserAccount admin = findAdminOrThrow(clubId, adminId);
-        validateMemberCanBeLinked(admin, request.memberId());
-        boolean dniTakenByAnotherAccount = userAccountRepository.existsByClubIdAndDniAndIdNot(clubId, request.dni(), adminId);
-
-        if (dniTakenByAnotherAccount) {
-            throw new DuplicateDniException(request.dni());
-        }
-
-        validateMemberBelongsToClub(clubId, request.memberId());
+        validateUpdate(clubId, admin, request);
+        boolean linkedMemberChanged = !Objects.equals(admin.getMemberId(), request.memberId());
 
         admin.setDni(request.dni());
         admin.setEmail(request.email());
         admin.setMemberId(request.memberId());
         markUpdated(admin, currentUser.userAccountId());
 
+        if (linkedMemberChanged) {
+            admin.setSessionsRevokedAt(Instant.now());
+            refreshTokenService.revokeActiveTokens(adminId);
+        }
+
         UserAccount savedAdmin = userAccountRepository.save(admin);
-        log.info("Updated admin userAccountId={} for clubId={}", adminId, clubId);
+        log.info("Updated admin userAccountId={} for clubId={}: linkedMemberChanged={}", adminId, clubId, linkedMemberChanged);
 
         return adminMapper.toResponse(savedAdmin);
     }
@@ -165,6 +166,18 @@ public class AdminService {
         log.info("Promoted member account userAccountId={} of memberId={} to admin in clubId={}", account.getId(), memberId, clubId);
 
         return adminMapper.toResponse(savedAccount);
+    }
+
+    private void validateUpdate(Long clubId, UserAccount admin, UpdateAdminRequest request) {
+        validateMemberCanBeLinked(admin, request.memberId());
+        validateMemberHasNoMemberAccount(clubId, request.memberId());
+        boolean dniTakenByAnotherAccount = userAccountRepository.existsByClubIdAndDniAndIdNot(clubId, request.dni(), admin.getId());
+
+        if (dniTakenByAnotherAccount) {
+            throw new DuplicateDniException(request.dni());
+        }
+
+        validateMemberBelongsToClub(clubId, request.memberId());
     }
 
     private void validateMemberCanBeLinked(UserAccount admin, Long memberId) {

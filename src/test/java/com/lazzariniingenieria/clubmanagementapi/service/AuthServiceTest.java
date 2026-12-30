@@ -3,6 +3,8 @@ package com.lazzariniingenieria.clubmanagementapi.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -28,9 +30,11 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 @ExtendWith(MockitoExtension.class)
@@ -91,6 +95,31 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.login(request)).isInstanceOf(InvalidCredentialsException.class);
 
         verifyNoInteractions(jwtService);
+    }
+
+    @Test
+    void shouldStillCheckThePasswordWhenTheAccountDoesNotExistSoTheRejectionTakesAsLongAsAWrongPassword() {
+        LoginRequest request = new LoginRequest(CLUB_ID, DNI, RAW_PASSWORD);
+        when(userAccountRepository.findByClubIdAndDniForUpdate(CLUB_ID, DNI)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.login(request)).isInstanceOf(InvalidCredentialsException.class);
+
+        verify(passwordEncoder).matches(eq(RAW_PASSWORD), anyString());
+    }
+
+    @Test
+    void shouldCompareUnknownAccountsAgainstABcryptHashWithTheSameCostAsTheStoredOnes() {
+        LoginRequest request = new LoginRequest(CLUB_ID, DNI, RAW_PASSWORD);
+        when(userAccountRepository.findByClubIdAndDniForUpdate(CLUB_ID, DNI)).thenReturn(Optional.empty());
+        ArgumentCaptor<String> hashCaptor = ArgumentCaptor.forClass(String.class);
+        BCryptPasswordEncoder clubPasswordEncoder = new BCryptPasswordEncoder();
+
+        assertThatThrownBy(() -> authService.login(request)).isInstanceOf(InvalidCredentialsException.class);
+
+        verify(passwordEncoder).matches(eq(RAW_PASSWORD), hashCaptor.capture());
+        String storedHashPrefix = clubPasswordEncoder.encode(RAW_PASSWORD).substring(0, 7);
+        assertThat(hashCaptor.getValue()).startsWith(storedHashPrefix);
+        assertThat(clubPasswordEncoder.upgradeEncoding(hashCaptor.getValue())).isFalse();
     }
 
     @Test

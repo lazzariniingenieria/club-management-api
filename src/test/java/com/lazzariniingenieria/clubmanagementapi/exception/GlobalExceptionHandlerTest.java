@@ -13,13 +13,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 class GlobalExceptionHandlerTest {
 
@@ -421,6 +426,46 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(body.message()).isEqualTo("Invalid value for parameter paymentId");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenThePathDoesNotExist() {
+        NoResourceFoundException exception = new NoResourceFoundException(HttpMethod.GET, "/api/clubs/nope", "api/clubs/nope");
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleUnknownPath(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body.status()).isEqualTo(404);
+        assertThat(body.message()).isEqualTo("Resource not found");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnMethodNotAllowedNamingTheMethodWhenThePathDoesNotSupportIt() {
+        HttpRequestMethodNotSupportedException exception = new HttpRequestMethodNotSupportedException("DELETE", List.of("GET", "PUT"));
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleUnsupportedMethod(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(body.status()).isEqualTo(405);
+        assertThat(body.message()).isEqualTo("Method DELETE is not supported for this path");
+        assertThat(body.details()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnUnsupportedMediaTypeWhenTheBodyIsNotJson() {
+        HttpMediaTypeNotSupportedException exception = new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN,
+                List.of(MediaType.APPLICATION_JSON));
+
+        ResponseEntity<ApiErrorDto> response = globalExceptionHandler.handleUnsupportedMediaType(exception);
+        ApiErrorDto body = response.getBody();
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+        assertThat(body.status()).isEqualTo(415);
+        assertThat(body.message()).isEqualTo("Unsupported content type");
         assertThat(body.details()).isEmpty();
     }
 

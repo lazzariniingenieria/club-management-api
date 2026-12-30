@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class AuthService {
 
+    private static final String HASH_FOR_UNKNOWN_ACCOUNTS = "$2a$10$7uxiytv3mUwtbespNNu0SOdfm1Wbq/HUeDHQJwBhCG0YdqheJ.Kl2";
+
     private final UserAccountRepository userAccountRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
@@ -35,6 +37,7 @@ public class AuthService {
         Optional<UserAccount> userAccount = userAccountRepository.findByClubIdAndDniForUpdate(request.clubId(), request.dni());
 
         if (userAccount.isEmpty()) {
+            passwordEncoder.matches(request.password(), HASH_FOR_UNKNOWN_ACCOUNTS);
             throw loginRejected(request);
         }
 
