@@ -27,9 +27,11 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -110,11 +112,11 @@ public class PaymentService {
 
     public List<MemberDelinquencyResponse> listMemberDelinquency(Long clubId) {
         List<Member> members = memberRepository.findByClubIdAndStatusOrderByCreatedAtDesc(clubId, MemberStatus.ACTIVE);
-        Map<Long, LocalDate> lastPaidPeriods = memberDelinquencyCalculator.lastPaidPeriods(members);
+        Map<Long, Set<LocalDate>> paidPeriodsByMember = memberDelinquencyCalculator.paidPeriodsByMember(members);
         List<MemberDelinquencyResponse> report = new ArrayList<>();
 
         for (Member member : members) {
-            report.add(toDelinquencyResponse(member, lastPaidPeriods.get(member.getId())));
+            report.add(toDelinquencyResponse(member, paidPeriodsByMember.get(member.getId())));
         }
 
         report.sort(Comparator.comparingLong(MemberDelinquencyResponse::daysOverdue).reversed());
@@ -127,27 +129,28 @@ public class PaymentService {
         Member member = findMemberOrThrow(currentUser.clubId(), memberId);
         List<Payment> payments = paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(memberId);
         LocalDate lastPeriodCovered = payments.isEmpty() ? null : payments.getFirst().getPeriodCovered();
-        long daysOverdue = ownDaysOverdue(member, lastPeriodCovered);
-        List<LocalDate> unpaidPeriods = ownUnpaidPeriods(member, lastPeriodCovered);
+        Set<LocalDate> paidPeriods = memberDelinquencyCalculator.paidPeriodsOf(payments);
+        long daysOverdue = ownDaysOverdue(member, paidPeriods);
+        List<LocalDate> unpaidPeriods = ownUnpaidPeriods(member, paidPeriods);
         List<OwnPaymentResponse> ownPayments = paymentMapper.toOwnPaymentResponseList(payments);
 
         return new OwnPaymentsResponse(lastPeriodCovered, daysOverdue, unpaidPeriods, ownPayments);
     }
 
-    private long ownDaysOverdue(Member member, LocalDate lastPeriodCovered) {
+    private long ownDaysOverdue(Member member, Set<LocalDate> paidPeriods) {
         if (member.getStatus() != MemberStatus.ACTIVE) {
             return 0;
         }
 
-        return memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
+        return memberDelinquencyCalculator.daysOverdue(member, paidPeriods);
     }
 
-    private List<LocalDate> ownUnpaidPeriods(Member member, LocalDate lastPeriodCovered) {
+    private List<LocalDate> ownUnpaidPeriods(Member member, Set<LocalDate> paidPeriods) {
         if (member.getStatus() != MemberStatus.ACTIVE) {
             return List.of();
         }
 
-        return memberDelinquencyCalculator.unpaidPeriods(member, lastPeriodCovered);
+        return memberDelinquencyCalculator.unpaidPeriods(member, paidPeriods);
     }
 
     private List<Payment> recordPaymentsForMember(AuthenticatedUser currentUser, RecordPaymentRequest request) {
@@ -185,8 +188,9 @@ public class PaymentService {
         return payments;
     }
 
-    private MemberDelinquencyResponse toDelinquencyResponse(Member member, LocalDate lastPeriodCovered) {
-        long daysOverdue = memberDelinquencyCalculator.daysOverdue(member, lastPeriodCovered);
+    private MemberDelinquencyResponse toDelinquencyResponse(Member member, Set<LocalDate> paidPeriods) {
+        LocalDate lastPeriodCovered = paidPeriods.isEmpty() ? null : Collections.max(paidPeriods);
+        long daysOverdue = memberDelinquencyCalculator.daysOverdue(member, paidPeriods);
 
         return new MemberDelinquencyResponse(member.getId(), member.getFirstName(), member.getLastName(), lastPeriodCovered,
                 daysOverdue);

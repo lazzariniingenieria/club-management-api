@@ -1,15 +1,18 @@
 package com.lazzariniingenieria.clubmanagementapi.service;
 
 import com.lazzariniingenieria.clubmanagementapi.entity.Member;
-import com.lazzariniingenieria.clubmanagementapi.repository.MemberLastPaidPeriod;
+import com.lazzariniingenieria.clubmanagementapi.entity.Payment;
+import com.lazzariniingenieria.clubmanagementapi.repository.MemberPaidPeriod;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentRepository;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -21,61 +24,81 @@ public class MemberDelinquencyCalculator {
     private final Clock clubClock;
 
     public long daysOverdue(Member member) {
-        Map<Long, LocalDate> lastPaidPeriods = lastPaidPeriods(List.of(member));
+        Map<Long, Set<LocalDate>> paidPeriodsByMember = paidPeriodsByMember(List.of(member));
 
-        return daysOverdue(member, lastPaidPeriods.get(member.getId()));
+        return daysOverdue(member, paidPeriodsByMember.get(member.getId()));
     }
 
-    public long daysOverdue(Member member, LocalDate lastPeriodCovered) {
-        LocalDate coverageStart = coverageStart(member, lastPeriodCovered);
-        long daysSinceCoverageEnded = ChronoUnit.DAYS.between(coverageStart, LocalDate.now(clubClock));
+    public long daysOverdue(Member member, Set<LocalDate> paidPeriods) {
+        LocalDate firstUnpaidPeriod = firstUnpaidPeriod(member, paidPeriods);
+        long daysSinceFirstUnpaidPeriod = ChronoUnit.DAYS.between(firstUnpaidPeriod, LocalDate.now(clubClock));
 
-        return Math.max(0, daysSinceCoverageEnded);
+        return Math.max(0, daysSinceFirstUnpaidPeriod);
     }
 
-    public List<LocalDate> unpaidPeriods(Member member, LocalDate lastPeriodCovered) {
+    public List<LocalDate> unpaidPeriods(Member member, Set<LocalDate> paidPeriods) {
         List<LocalDate> unpaidPeriods = new ArrayList<>();
 
-        if (daysOverdue(member, lastPeriodCovered) == 0) {
+        if (daysOverdue(member, paidPeriods) == 0) {
             return unpaidPeriods;
         }
 
         LocalDate currentPeriod = LocalDate.now(clubClock).withDayOfMonth(1);
-        LocalDate period = coverageStart(member, lastPeriodCovered);
+        LocalDate period = firstUnpaidPeriod(member, paidPeriods);
 
         while (!period.isAfter(currentPeriod)) {
-            unpaidPeriods.add(period);
+            if (!paidPeriods.contains(period)) {
+                unpaidPeriods.add(period);
+            }
+
             period = period.plusMonths(1);
         }
 
         return unpaidPeriods;
     }
 
-    public Map<Long, LocalDate> lastPaidPeriods(List<Member> members) {
-        Map<Long, LocalDate> lastPaidPeriods = new HashMap<>();
-
-        if (members.isEmpty()) {
-            return lastPaidPeriods;
-        }
-
+    public Map<Long, Set<LocalDate>> paidPeriodsByMember(List<Member> members) {
+        Map<Long, Set<LocalDate>> paidPeriodsByMember = new HashMap<>();
         List<Long> memberIds = new ArrayList<>();
 
         for (Member member : members) {
+            paidPeriodsByMember.put(member.getId(), new HashSet<>());
             memberIds.add(member.getId());
         }
 
-        for (MemberLastPaidPeriod lastPaidPeriod : paymentRepository.findLastPaidPeriodByMemberIds(memberIds)) {
-            lastPaidPeriods.put(lastPaidPeriod.getMemberId(), lastPaidPeriod.getLastPeriodCovered());
+        if (memberIds.isEmpty()) {
+            return paidPeriodsByMember;
         }
 
-        return lastPaidPeriods;
+        for (MemberPaidPeriod paidPeriod : paymentRepository.findPaidPeriodsByMemberIds(memberIds)) {
+            Set<LocalDate> memberPaidPeriods = paidPeriodsByMember.get(paidPeriod.getMemberId());
+            memberPaidPeriods.add(monthOf(paidPeriod.getPeriodCovered()));
+        }
+
+        return paidPeriodsByMember;
     }
 
-    private LocalDate coverageStart(Member member, LocalDate lastPeriodCovered) {
-        if (lastPeriodCovered != null) {
-            return lastPeriodCovered.plusMonths(1);
+    public Set<LocalDate> paidPeriodsOf(List<Payment> activePayments) {
+        Set<LocalDate> paidPeriods = new HashSet<>();
+
+        for (Payment payment : activePayments) {
+            paidPeriods.add(monthOf(payment.getPeriodCovered()));
         }
 
-        return member.getJoinedAt().withDayOfMonth(1);
+        return paidPeriods;
+    }
+
+    private LocalDate firstUnpaidPeriod(Member member, Set<LocalDate> paidPeriods) {
+        LocalDate period = monthOf(member.getJoinedAt());
+
+        while (paidPeriods.contains(period)) {
+            period = period.plusMonths(1);
+        }
+
+        return period;
+    }
+
+    private LocalDate monthOf(LocalDate date) {
+        return date.withDayOfMonth(1);
     }
 }

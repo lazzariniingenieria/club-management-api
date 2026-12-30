@@ -36,7 +36,7 @@ import com.lazzariniingenieria.clubmanagementapi.mapper.ReservationMapperImpl;
 import com.lazzariniingenieria.clubmanagementapi.repository.ClubRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.CourtBlockRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.CourtRepository;
-import com.lazzariniingenieria.clubmanagementapi.repository.MemberLastPaidPeriod;
+import com.lazzariniingenieria.clubmanagementapi.repository.MemberPaidPeriod;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.RecurringSlotRepository;
@@ -152,8 +152,8 @@ class ReservationServiceTest {
     @Test
     void shouldReportZeroDaysOverdueWhenTheMemberIsUpToDate() {
         stubClubCourtAndMember();
-        MemberLastPaidPeriod currentMonthPaid = lastPaidPeriod(TODAY.withDayOfMonth(1));
-        when(paymentRepository.findLastPaidPeriodByMemberIds(List.of(MEMBER_ID))).thenReturn(List.of(currentMonthPaid));
+        List<MemberPaidPeriod> everyMonthSinceJoiningPaid = List.of(paidPeriod(MEMBER_JOINED_AT), paidPeriod(TODAY.withDayOfMonth(1)));
+        when(paymentRepository.findPaidPeriodsByMemberIds(List.of(MEMBER_ID))).thenReturn(everyMonthSinceJoiningPaid);
         when(reservationRepository.save(any(Reservation.class))).thenAnswer(invocation -> withId(invocation.getArgument(0)));
 
         ReservationCreatedResponse response = reservationService.createReservation(CURRENT_USER, request("22:00", "23:00"));
@@ -848,16 +848,16 @@ class ReservationServiceTest {
         return reservation;
     }
 
-    private MemberLastPaidPeriod lastPaidPeriod(LocalDate lastPeriodCovered) {
-        return new MemberLastPaidPeriod() {
+    private MemberPaidPeriod paidPeriod(LocalDate periodCovered) {
+        return new MemberPaidPeriod() {
             @Override
             public Long getMemberId() {
                 return MEMBER_ID;
             }
 
             @Override
-            public LocalDate getLastPeriodCovered() {
-                return lastPeriodCovered;
+            public LocalDate getPeriodCovered() {
+                return periodCovered;
             }
         };
     }

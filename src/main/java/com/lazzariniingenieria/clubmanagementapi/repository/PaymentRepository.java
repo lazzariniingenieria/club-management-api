@@ -21,9 +21,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>, JpaSpec
 
     List<Payment> findByMemberIdAndVoidedAtIsNullAndPeriodCoveredIn(Long memberId, Collection<LocalDate> periodsCovered);
 
-    @Query("select p.memberId as memberId, max(p.periodCovered) as lastPeriodCovered "
-            + "from Payment p where p.memberId in :memberIds and p.voidedAt is null group by p.memberId")
-    List<MemberLastPaidPeriod> findLastPaidPeriodByMemberIds(@Param("memberIds") Collection<Long> memberIds);
+    @Query("select p.memberId as memberId, p.periodCovered as periodCovered "
+            + "from Payment p where p.memberId in :memberIds and p.voidedAt is null")
+    List<MemberPaidPeriod> findPaidPeriodsByMemberIds(@Param("memberIds") Collection<Long> memberIds);
 
     @Query("select p from Payment p where p.memberId in (select m.id from Member m where m.clubId = :clubId) "
             + "and p.voidedAt is null and p.paidAt >= :paidFrom and p.paidAt < :paidUntil")
