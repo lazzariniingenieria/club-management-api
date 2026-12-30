@@ -1,6 +1,7 @@
 package com.lazzariniingenieria.clubmanagementapi.dto;
 
 import com.lazzariniingenieria.clubmanagementapi.entity.PaymentMethod;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -24,4 +25,21 @@ public record RecordPaymentRequest(@NotNull(message = "memberId is required") Lo
 
                                     @NotNull(message = "paymentMethod is required")
                                     PaymentMethod paymentMethod) {
+
+    @AssertTrue(message = "each period must be the first day of its month")
+    public boolean isPeriodsCoveredOnFirstDayOfMonth() {
+        if (periodsCovered == null) {
+            return true;
+        }
+
+        for (LocalDate periodCovered : periodsCovered) {
+            boolean notOnFirstDay = periodCovered != null && periodCovered.getDayOfMonth() != 1;
+
+            if (notOnFirstDay) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

@@ -497,6 +497,65 @@ class AdminServiceTest {
         assertThat(response.email()).isEqualTo("updated@example.com");
     }
 
+    @Test
+    void shouldAskToPromoteWhenLinkingAnAdminToAMemberThatHasAMemberAccount() {
+        UserAccount existingAdmin = unlinkedAdminUser(PREVIOUS_ACTOR_ID);
+        UpdateAdminRequest request = new UpdateAdminRequest(DNI, "admin@example.com", 9L);
+        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.existsByMemberIdAndClubIdAndRole(9L, CLUB_ID, UserRole.MEMBER)).thenReturn(true);
+
+        assertThatThrownBy(() -> adminService.updateAdmin(CURRENT_USER, ADMIN_ID, request))
+                .isInstanceOf(MemberAccountMustBePromotedException.class)
+                .hasMessage("member 9 already has a member account: promote it to admin instead of creating a new one");
+
+        verify(userAccountRepository, never()).save(any());
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void shouldRevokeSessionsWhenTheLinkedMemberChangesSoTheOldTokenStopsActingAsThePreviousMember() {
+        Instant beforeUpdate = Instant.now();
+        UserAccount existingAdmin = stubAdminForUpdate(9L);
+
+        adminService.updateAdmin(CURRENT_USER, ADMIN_ID, new UpdateAdminRequest(DNI, "admin@example.com", 9L));
+
+        assertThat(existingAdmin.getSessionsRevokedAt()).isBetween(beforeUpdate, Instant.now());
+        verify(refreshTokenService).revokeActiveTokens(ADMIN_ID);
+    }
+
+    @Test
+    void shouldRevokeSessionsWhenTheAdminIsUnlinkedFromItsMember() {
+        UserAccount existingAdmin = stubAdminForUpdate(null);
+
+        adminService.updateAdmin(CURRENT_USER, ADMIN_ID, new UpdateAdminRequest(DNI, "admin@example.com", null));
+
+        assertThat(existingAdmin.getSessionsRevokedAt()).isNotNull();
+        verify(refreshTokenService).revokeActiveTokens(ADMIN_ID);
+    }
+
+    @Test
+    void shouldKeepSessionsWhenTheLinkedMemberStaysTheSame() {
+        UserAccount existingAdmin = stubAdminForUpdate(LINKED_MEMBER_ID);
+
+        adminService.updateAdmin(CURRENT_USER, ADMIN_ID, new UpdateAdminRequest(DNI, "updated@example.com", LINKED_MEMBER_ID));
+
+        assertThat(existingAdmin.getSessionsRevokedAt()).isNull();
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    private UserAccount stubAdminForUpdate(Long requestedMemberId) {
+        UserAccount existingAdmin = adminUser(PREVIOUS_ACTOR_ID);
+        when(userAccountRepository.findByIdAndClubIdAndRole(ADMIN_ID, CLUB_ID, UserRole.ADMIN)).thenReturn(Optional.of(existingAdmin));
+        when(userAccountRepository.existsByClubIdAndDniAndIdNot(CLUB_ID, DNI, ADMIN_ID)).thenReturn(false);
+        when(userAccountRepository.save(existingAdmin)).thenReturn(existingAdmin);
+
+        if (requestedMemberId != null) {
+            when(memberRepository.existsByIdAndClubId(requestedMemberId, CLUB_ID)).thenReturn(true);
+        }
+
+        return existingAdmin;
+    }
+
     private UserAccount stubPromotableMemberAccount() {
         UserAccount memberAccount = stubPromotableMemberAccountWithoutSave();
         when(userAccountRepository.save(memberAccount)).thenReturn(memberAccount);

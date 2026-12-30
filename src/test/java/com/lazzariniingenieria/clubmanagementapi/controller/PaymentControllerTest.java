@@ -287,6 +287,20 @@ class PaymentControllerTest {
     }
 
     @Test
+    void shouldReturnBadRequestWhenAPeriodIsNotTheFirstDayOfItsMonth() throws Exception {
+        String requestBody = readFixture("record-payment-request-period-not-on-first-day.json");
+
+        mockMvc.perform(post("/api/payments")
+                        .with(asAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details[0]", is("periodsCoveredOnFirstDayOfMonth: each period must be the first day of its month")));
+
+        verify(paymentService, never()).recordPayment(any(), any());
+    }
+
+    @Test
     void shouldReturnBadRequestWhenPeriodsCoveredIsEmpty() throws Exception {
         String requestBody = readFixture("record-payment-request-empty-periods.json");
 

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -181,6 +182,34 @@ class ClubControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldReturnNotFoundInsteadOfServerErrorWhenThePathDoesNotExist() throws Exception {
+        mockMvc.perform(get("/api/clubs/nope").with(asAdmin()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status", is(404)))
+                .andExpect(jsonPath("$.message", is("Resource not found")));
+    }
+
+    @Test
+    void shouldReturnMethodNotAllowedInsteadOfServerErrorWhenTheMethodIsNotSupported() throws Exception {
+        mockMvc.perform(delete("/api/clubs/me").with(asSuperAdmin()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status", is(405)))
+                .andExpect(jsonPath("$.message", is("Method DELETE is not supported for this path")));
+    }
+
+    @Test
+    void shouldReturnUnsupportedMediaTypeInsteadOfServerErrorWhenTheBodyIsNotJson() throws Exception {
+        mockMvc.perform(patch("/api/clubs/me")
+                        .with(asSuperAdmin())
+                        .contentType(MediaType.TEXT_PLAIN)
+                        .content("15000"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.status", is(415)));
+
+        verify(clubService, never()).updateMonthlyFee(any(), any());
     }
 
     private ClubResponse clubResponse(BigDecimal monthlyFeeAmount) {

@@ -11,10 +11,13 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 @Slf4j
@@ -273,6 +276,28 @@ public class GlobalExceptionHandler {
         String message = "Invalid value for parameter " + exception.getName();
 
         return buildResponse(HttpStatus.BAD_REQUEST, message, List.of());
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiErrorDto> handleUnknownPath(NoResourceFoundException exception) {
+        log.warn("Rejected request to an unknown path: {} {}", exception.getHttpMethod(), exception.getResourcePath());
+
+        return buildResponse(HttpStatus.NOT_FOUND, "Resource not found", List.of());
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorDto> handleUnsupportedMethod(HttpRequestMethodNotSupportedException exception) {
+        log.warn("Rejected request with an unsupported method: {}", exception.getMethod());
+        String message = "Method " + exception.getMethod() + " is not supported for this path";
+
+        return buildResponse(HttpStatus.METHOD_NOT_ALLOWED, message, List.of());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiErrorDto> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException exception) {
+        log.warn("Rejected request with an unsupported content type: {}", exception.getContentType());
+
+        return buildResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported content type", List.of());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
