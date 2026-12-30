@@ -13,8 +13,8 @@ import org.springframework.data.jpa.repository.Query;
 class PaymentRepositoryTest {
 
     @Test
-    void shouldExcludeVoidedPaymentsFromLastPaidPeriodUsedByDelinquency() throws NoSuchMethodException {
-        Method method = PaymentRepository.class.getMethod("findLastPaidPeriodByMemberIds", Collection.class);
+    void shouldExcludeVoidedPaymentsFromThePaidMonthsUsedByDelinquency() throws NoSuchMethodException {
+        Method method = PaymentRepository.class.getMethod("findPaidPeriodsByMemberIds", Collection.class);
 
         String jpql = method.getAnnotation(Query.class).value();
 

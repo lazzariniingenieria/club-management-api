@@ -32,7 +32,7 @@ import com.lazzariniingenieria.clubmanagementapi.exception.PaymentNotFoundExcept
 import com.lazzariniingenieria.clubmanagementapi.exception.PeriodAlreadyPaidException;
 import com.lazzariniingenieria.clubmanagementapi.mapper.PaymentMapper;
 import com.lazzariniingenieria.clubmanagementapi.mapper.PaymentMapperImpl;
-import com.lazzariniingenieria.clubmanagementapi.repository.MemberLastPaidPeriod;
+import com.lazzariniingenieria.clubmanagementapi.repository.MemberPaidPeriod;
 import com.lazzariniingenieria.clubmanagementapi.repository.MemberRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentRepository;
 import com.lazzariniingenieria.clubmanagementapi.repository.PaymentSearchSpecification;
@@ -42,6 +42,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -461,9 +462,9 @@ class PaymentServiceTest {
     @Test
     void shouldSortMemberDelinquencyByDaysOverdueDescending() {
         stubActiveMembers(member(MEMBER_ID, null), member(OTHER_MEMBER_ID, null));
-        when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(
-                lastPaidPeriod(MEMBER_ID, LocalDate.parse("2026-11-01")),
-                lastPaidPeriod(OTHER_MEMBER_ID, LocalDate.parse("2026-08-01"))));
+        List<MemberPaidPeriod> paidPeriods = new ArrayList<>(paidPeriodsFromJanuaryTo(MEMBER_ID, "2026-11-01"));
+        paidPeriods.addAll(paidPeriodsFromJanuaryTo(OTHER_MEMBER_ID, "2026-08-01"));
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(paidPeriods);
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
@@ -474,14 +475,14 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldQueryOnlyActiveMembersAndResolveLastPaidPeriodsInASingleQuery() {
+    void shouldQueryOnlyActiveMembersAndResolveTheirPaidMonthsInASingleQuery() {
         stubActiveMembers(member(MEMBER_ID, null), member(OTHER_MEMBER_ID, null));
-        when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of());
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(List.of());
 
         paymentService.listMemberDelinquency(CLUB_ID);
 
         verify(memberRepository).findByClubIdAndStatusOrderByCreatedAtDesc(CLUB_ID, MemberStatus.ACTIVE);
-        verify(paymentRepository, times(1)).findLastPaidPeriodByMemberIds(List.of(MEMBER_ID, OTHER_MEMBER_ID));
+        verify(paymentRepository, times(1)).findPaidPeriodsByMemberIds(List.of(MEMBER_ID, OTHER_MEMBER_ID));
     }
 
     @Test
@@ -495,15 +496,28 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldComputeDaysOverdueFromLastPaidPeriodWhenMemberHasPayments() {
-        LocalDate lastPeriod = LocalDate.parse("2026-09-01");
+    void shouldComputeDaysOverdueFromTheMonthAfterTheLastPaidOneWhenNoMonthWasSkipped() {
         stubActiveMembers(member(MEMBER_ID, null));
-        when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(lastPaidPeriod(MEMBER_ID, lastPeriod)));
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(paidPeriodsFromJanuaryTo(MEMBER_ID, "2026-09-01"));
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
-        assertThat(report.get(0).lastPeriodCovered()).isEqualTo(lastPeriod);
+        assertThat(report.get(0).lastPeriodCovered()).isEqualTo(LocalDate.parse("2026-09-01"));
         assertThat(report.get(0).daysOverdue()).isEqualTo(39);
+    }
+
+    @Test
+    void shouldComputeDaysOverdueFromASkippedMonthWhileReportingTheLatestPaidOne() {
+        stubActiveMembers(member(MEMBER_ID, null));
+        List<MemberPaidPeriod> paidPeriods = new ArrayList<>(paidPeriodsFromJanuaryTo(MEMBER_ID, "2026-07-01"));
+        paidPeriods.add(paidPeriod(MEMBER_ID, LocalDate.parse("2026-09-01")));
+        paidPeriods.add(paidPeriod(MEMBER_ID, LocalDate.parse("2026-11-01")));
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(paidPeriods);
+
+        List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
+
+        assertThat(report.get(0).lastPeriodCovered()).isEqualTo(LocalDate.parse("2026-11-01"));
+        assertThat(report.get(0).daysOverdue()).isEqualTo(100);
     }
 
     @Test
@@ -511,7 +525,7 @@ class PaymentServiceTest {
         Member neverPaidMember = member(MEMBER_ID, null);
         neverPaidMember.setJoinedAt(LocalDate.parse("2026-07-15"));
         stubActiveMembers(neverPaidMember);
-        when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of());
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(List.of());
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
@@ -520,10 +534,9 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldReportZeroDaysOverdueWhenLastPaymentCoversAFuturePeriod() {
-        LocalDate futurePeriod = LocalDate.parse("2026-12-01");
+    void shouldReportZeroDaysOverdueWhenEveryMonthUpToAFutureOneIsPaid() {
         stubActiveMembers(member(MEMBER_ID, null));
-        when(paymentRepository.findLastPaidPeriodByMemberIds(any())).thenReturn(List.of(lastPaidPeriod(MEMBER_ID, futurePeriod)));
+        when(paymentRepository.findPaidPeriodsByMemberIds(any())).thenReturn(paidPeriodsFromJanuaryTo(MEMBER_ID, "2026-12-01"));
 
         List<MemberDelinquencyResponse> report = paymentService.listMemberDelinquency(CLUB_ID);
 
@@ -578,9 +591,9 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldComputeOwnDaysOverdueFromTheMostRecentPeriodCovered() {
+    void shouldComputeOwnDaysOverdueFromTheMonthAfterTheLastPaidOneWhenNoMonthWasSkipped() {
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")), payment(MEMBER_ID, LocalDate.parse("2026-08-01")));
+        stubOwnPayments(paymentsFromJanuaryTo("2026-09-01"));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
@@ -588,9 +601,26 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldReportNoOwnDaysOverdueWhenTheCurrentMonthIsPaid() {
+    void shouldCountAnOwnSkippedMonthAsOverdueEvenWhenTheCurrentMonthIsPaid() {
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
+        List<Payment> payments = new ArrayList<>();
+        payments.add(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
+        payments.add(payment(MEMBER_ID, LocalDate.parse("2026-10-01")));
+        payments.add(payment(MEMBER_ID, LocalDate.parse("2026-09-01")));
+        payments.addAll(paymentsFromJanuaryTo("2026-07-01"));
+        stubOwnPayments(payments);
+
+        OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
+
+        assertThat(response.lastPeriodCovered()).isEqualTo(LocalDate.parse("2026-11-01"));
+        assertThat(response.daysOverdue()).isEqualTo(100);
+        assertThat(response.unpaidPeriods()).containsExactly(LocalDate.parse("2026-08-01"));
+    }
+
+    @Test
+    void shouldReportNoOwnDaysOverdueWhenEveryMonthUpToTheCurrentOneIsPaid() {
+        stubLinkedMember();
+        stubOwnPayments(paymentsFromJanuaryTo("2026-11-01"));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
@@ -620,9 +650,9 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldListTheOwnUnpaidMonthsAfterTheMostRecentPeriodCovered() {
+    void shouldListTheOwnUnpaidMonthsAfterTheLastPaidOne() {
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-09-01")), payment(MEMBER_ID, LocalDate.parse("2026-08-01")));
+        stubOwnPayments(paymentsFromJanuaryTo("2026-09-01"));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
@@ -630,9 +660,9 @@ class PaymentServiceTest {
     }
 
     @Test
-    void shouldListNoOwnUnpaidMonthWhenTheCurrentMonthIsPaid() {
+    void shouldListNoOwnUnpaidMonthWhenEveryMonthUpToTheCurrentOneIsPaid() {
         stubLinkedMember();
-        stubOwnPayments(payment(MEMBER_ID, LocalDate.parse("2026-11-01")));
+        stubOwnPayments(paymentsFromJanuaryTo("2026-11-01"));
 
         OwnPaymentsResponse response = paymentService.getOwnPayments(MEMBER_USER);
 
@@ -684,7 +714,43 @@ class PaymentServiceTest {
     }
 
     private void stubOwnPayments(Payment... payments) {
-        when(paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(MEMBER_ID)).thenReturn(List.of(payments));
+        stubOwnPayments(List.of(payments));
+    }
+
+    private void stubOwnPayments(List<Payment> payments) {
+        when(paymentRepository.findByMemberIdAndVoidedAtIsNullOrderByPeriodCoveredDesc(MEMBER_ID)).thenReturn(payments);
+    }
+
+    private List<Payment> paymentsFromJanuaryTo(String lastPeriod) {
+        List<Payment> payments = new ArrayList<>();
+
+        for (LocalDate period : monthsFromJanuaryTo(lastPeriod)) {
+            payments.addFirst(payment(MEMBER_ID, period));
+        }
+
+        return payments;
+    }
+
+    private List<MemberPaidPeriod> paidPeriodsFromJanuaryTo(Long memberId, String lastPeriod) {
+        List<MemberPaidPeriod> paidPeriods = new ArrayList<>();
+
+        for (LocalDate period : monthsFromJanuaryTo(lastPeriod)) {
+            paidPeriods.add(paidPeriod(memberId, period));
+        }
+
+        return paidPeriods;
+    }
+
+    private List<LocalDate> monthsFromJanuaryTo(String lastPeriod) {
+        List<LocalDate> months = new ArrayList<>();
+        LocalDate period = LocalDate.parse("2026-01-01");
+
+        while (!period.isAfter(LocalDate.parse(lastPeriod))) {
+            months.add(period);
+            period = period.plusMonths(1);
+        }
+
+        return months;
     }
 
     private Payment voidedPayment(Long memberId, LocalDate periodCovered) {
@@ -699,16 +765,16 @@ class PaymentServiceTest {
         when(memberRepository.findByClubIdAndStatusOrderByCreatedAtDesc(CLUB_ID, MemberStatus.ACTIVE)).thenReturn(List.of(members));
     }
 
-    private MemberLastPaidPeriod lastPaidPeriod(Long memberId, LocalDate lastPeriodCovered) {
-        return new MemberLastPaidPeriod() {
+    private MemberPaidPeriod paidPeriod(Long memberId, LocalDate periodCovered) {
+        return new MemberPaidPeriod() {
             @Override
             public Long getMemberId() {
                 return memberId;
             }
 
             @Override
-            public LocalDate getLastPeriodCovered() {
-                return lastPeriodCovered;
+            public LocalDate getPeriodCovered() {
+                return periodCovered;
             }
         };
     }
